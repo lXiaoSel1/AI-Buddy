@@ -1,9 +1,9 @@
 {
-  "total": 1977,
+  "total": 1984,
   "releases": [
     {
       "tag": "v2.1.0",
-      "downloads": 519
+      "downloads": 524
     },
     {
       "tag": "v2.0.18",
@@ -79,7 +79,7 @@
     },
     {
       "tag": "installer-v2.0.3-r1",
-      "downloads": 118
+      "downloads": 120
     },
     {
       "tag": "v1.9.2",
