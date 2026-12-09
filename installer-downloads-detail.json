@@ -1,9 +1,9 @@
 {
-  "total": 2038,
+  "total": 2067,
   "releases": [
     {
       "tag": "v2.1.0",
-      "downloads": 571
+      "downloads": 597
     },
     {
       "tag": "v2.0.18",
@@ -31,15 +31,15 @@
     },
     {
       "tag": "v2.0.12",
-      "downloads": 76
+      "downloads": 77
     },
     {
       "tag": "v2.0.11",
-      "downloads": 3
+      "downloads": 4
     },
     {
       "tag": "v2.0.10",
-      "downloads": 8
+      "downloads": 9
     },
     {
       "tag": "v2.0.9",
