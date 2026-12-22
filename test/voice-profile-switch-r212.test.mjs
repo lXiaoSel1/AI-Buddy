@@ -37,9 +37,19 @@ for(const language of ['zh-CN','en'])test('Her voice footer lists preset first, 
 });
 
 test('profile selection refreshes the public profile list and selected snapshot',async()=>{
- let state=snapshot.state;const calls=[],api={onEvent:()=>()=>{},async action(op,payload){calls.push(op);if(op==='state')return state;if(op==='profiles')return profiles;if(op==='profile-select'){state={...state,profile:profiles.find(row=>row.id===payload.profileId)};return state.profile;}return {accepted:true};}};
+ let state={...snapshot.state,packages:[{id,engine:'breeze',installed:true},{id:'ai-buddy.voice-gpt-sovits',installed:false}]};
+ const calls=[],api={onEvent:()=>()=>{},async action(op,payload){
+  calls.push(op);if(op==='state')return state;
+  if(op==='profiles'){assert.equal(payload?.packageId??id,id);return profiles;}
+  if(op==='profile-selections')return {selections:[{characterId:'deepseek',profileId:state.profile.id}]};
+  if(op==='profile-select'){state={...state,profile:profiles.find(row=>row.id===payload.profileId)};return state.profile;}
+  return {accepted:true};
+ }};
  const session=ensureVoiceSession(api,{createContext:()=>{throw Error('No audio needed');},captureOptions:{workletURL:'fixture'}}),release=session.retain();
- try{await session.refresh();assert.deepEqual(session.snapshot().profiles,profiles);await session.runAction('profile-select',{profileId:'preset'});assert.equal(session.snapshot().state.profile.id,'preset');assert.equal(calls.filter(op=>op==='profiles').length,2);}finally{await release();}
+ try{await session.refresh();assert.deepEqual(session.snapshot().profiles,profiles);await session.runAction('profile-select',{profileId:'preset'});assert.equal(session.snapshot().state.profile.id,'preset');assert.equal(calls.filter(op=>op==='profiles').length,2);
+  assert.deepEqual(session.snapshot().profilesByPackage,{[id]:profiles});
+  assert.equal(session.snapshot().profileSelectionsByPackage[id].selections[0].profileId,'preset');
+ }finally{await release();}
 });
 
 test('new recordings retain import dates after restart and legacy recordings get a non-destructive filesystem date',async t=>{

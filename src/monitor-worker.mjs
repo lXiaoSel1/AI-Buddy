@@ -7,8 +7,8 @@ import {createMonitorWorkerLifecycle} from './monitor-worker-lifecycle.mjs';
 import {createWorkerNetwork} from './network-worker.mjs';
 let network=workerData.network?createWorkerNetwork(parentPort,workerData.network):null;
 const monitor=new TokenMonitor({...workerData,fetchImpl:(...args)=>(network?.fetch??fetch)(...args),onSources:value=>parentPort.postMessage({type:'sources',value}),onUpdate:value=>parentPort.postMessage({type:'snapshot',value}),onTaskFeedback:value=>parentPort.postMessage({type:'task-feedback',value}),onAudit:value=>parentPort.postMessage({type:'audit',value})});
-const ready=monitor.start().then(async()=>{await monitor.configure(workerData);return monitor;});ready.catch(error=>parentPort.postMessage({type:'error',message:error.stack}));
-const lifecycle=createMonitorWorkerLifecycle({ready,postMessage:value=>parentPort.postMessage(value),close:()=>monitor.close(),closePort:()=>parentPort.close(),run:async message=>{
+const ready=monitor.start().then(async()=>{if(!monitor.stopRequested)await monitor.configure(workerData);return monitor;});ready.catch(error=>parentPort.postMessage({type:'error',message:error.stack}));
+const lifecycle=createMonitorWorkerLifecycle({ready,stop:()=>monitor.stop(),postMessage:value=>parentPort.postMessage(value),close:()=>monitor.close(),closePort:()=>parentPort.close(),run:async message=>{
     if(message.type==='managed-work-source'){if(workerData.hostOwnsRegistry)throw Error('Managed registration belongs to the host');await ready;const value=await monitor.registerManagedWorkSource(message.value);parentPort.postMessage({type:'source-result',id:message.id,value});}
     if(message.type==='apply-source-registry'){await ready;monitor.applyWorkSourceProjection(message.projection);}
     if(message.type==='source-action'){if(workerData.hostOwnsRegistry&&sourceMutation(message.action))throw Error('Source settings must use the registry owner');await ready;const value=await monitor.action(message.action,message.args);parentPort.postMessage({type:'source-result',id:message.id,value});}

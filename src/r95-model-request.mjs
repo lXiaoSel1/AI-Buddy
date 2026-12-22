@@ -2,7 +2,7 @@ import {estimateMemoryTokens} from './companion-memory.mjs';
 import {defaultContextCapacity} from './context-capacity.mjs';
 import {profileEffort} from './reasoning-settings.mjs';
 import {nativeSearchCapability,nativeSearchTools} from './native-search.mjs';
-import {checkedImages,imageInputCapability} from './model-images.mjs';
+import {checkedImages,imageInputCapability,imageBudgetForMessages} from './model-images.mjs';
 import {AsyncLocalStorage} from 'node:async_hooks';
 
 const modelObservation=new AsyncLocalStorage();
@@ -38,8 +38,8 @@ function inputCost(system,messages,profile,selection){
  // The largest applicable native-search tool declaration is reserved even if
  // Core later denies search; no capability/permission is granted here.
  const capability=nativeSearchCapability(profile??{}),tools=capability.supported?nativeSearchTools(capability):[];
- const images=messages.flatMap(m=>Array.isArray(m.content)?m.content.filter(p=>p.type==='image'):[]),textMessages=images.length?messages.map(m=>({...m,content:Array.isArray(m.content)?m.content.filter(p=>p.type!=='image'):m.content})):messages;
- return estimateMemoryTokens({model:selection.model,reasoningEffort:selection.reasoningEffort,system,messages:textMessages,...(tools.length?{tools}:{})})+256+images.length*8192;
+ const {textMessages,imageTokens}=imageBudgetForMessages(messages);
+ return estimateMemoryTokens({model:selection.model,reasoningEffort:selection.reasoningEffort,system,messages:textMessages,...(tools.length?{tools}:{})})+256+imageTokens;
 }
 function historyMessages(rows){
  if(rows==null)return [];

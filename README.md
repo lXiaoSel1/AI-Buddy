@@ -16,7 +16,7 @@
 
 **AI 酱本体**（本仓库） · [B站陪伴插件](https://github.com/lXiaoSel1/AI-Buddy-Bilibili) · [QQ连接插件](https://github.com/lXiaoSel1/AI-Buddy-QQ) · [一起玩牌插件](https://github.com/lXiaoSel1/AI-Buddy-Card-Games) · [语音插件](https://github.com/lXiaoSel1/AI-Buddy-Voice)
 
-<!-- ai-buddy-source-version: 2.1.0 -->
+<!-- ai-buddy-source-version: 2.1.1 -->
 **当前版本：[v2.1.0](https://github.com/lXiaoSel1/ai-buddy/releases/tag/v2.1.0)** · 这一版的变化：
 
 - **Galgame 换了新舞台**：私聊和群聊都改成大舞台，立绘站在场景里，对话框贴在下方，回复按句显示。11 位角色每位有 22 种表情，跟着台词切换。喜欢旧样式的可以在设置里换回「经典框」。聊天记录分页读取，角色卡、会话和聊天记录改存在本机 SQLite 里。

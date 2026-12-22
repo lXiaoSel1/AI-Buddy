@@ -153,3 +153,53 @@ for(const [name,change,code]of [['changed summary graph',row=>{row.summaryGraphV
 test('legacy summary graph upgrade reads the original fenced segment receipt',async t=>{
  const f=await fixture(t),segment=await f.next();f.finish(segment,'```json\n'+JSON.stringify(valueFor(segment))+'\n```');const disk=f.store(),row=disk.load(readingId);row.summaryGraphVersion=1;row.summaryNodes=[];disk.save(row);await f.restart();const summary=await f.service.read({scope,readingId});assert.equal(summary.stepKind,'summary');assert.equal(summary.material.items.length,2);assert.ok(summary.material.items.some(item=>item.text.includes('A visible source-backed scene.')));assert.ok(summary.material.items.some(item=>item.text.includes('A concrete visible detail.')));
 });
+
+test('F2 keeps the paid receipt while ignoring presentation metadata and limiting optional tags',async t=>{
+ const f=await fixture(t),batch=await f.next();
+ const reply={...valueFor(batch),confidence:.95,interestTags:['a','b','c','d','e','f']};
+ delete reply.shareWorthy; delete reply.commentWorthy; delete reply.shareText;
+ const text=JSON.stringify(reply),state=f.finish(batch,text);
+ assert.equal(state.progress.completed,1);
+ const entry=f.store().load(readingId).batches.at(-1);
+ assert.equal(f.store().get('receipt',entry.receiptHash).result.text,text);
+ const next=await f.next();
+ assert.equal(next.stepKind,'summary');
+ assert.equal(f.finish(next,JSON.stringify({...valueFor(next),confidence:1})).phase,'completed');
+});
+
+test('F2 revalidates a paid response even when an older reader already rejected its metadata',async t=>{
+ const f=await fixture(t),batch=await f.next(),result={text:JSON.stringify({...valueFor(batch),confidence:.95})};
+ const args=seedLegacy(f,batch,result),disk=f.store(),legacy=disk.load(readingId);
+ legacy.batches[0].localReprocess={attemptedAt:1};disk.save(legacy);await f.restart();
+ const state=f.service.reconcile(args);
+ assert.equal(state.progress.completed,1);assert.equal(state.calls.length,1);
+ assert.equal(f.service.reconcile(args).revision,state.revision);
+ assert.equal((await f.service.read({scope,readingId})).stepKind,'summary');
+});
+
+test('F2 a failed second batch can be retried and summarized without discarding or duplicating the first',async t=>{
+ const f=await fixture(t,{maxImages:1,duration:12}),first=await f.next();
+ f.finish(first,JSON.stringify(valueFor(first)));
+ const second=await f.next(),bad=JSON.stringify({...valueFor(second),completedMaterial:false});
+ const paused=f.finish(second,bad);
+ assert.equal(paused.progress.completed,1);
+ await assert.rejects(f.service.read({scope,readingId}),{code:'BILI_FULL_MATERIAL_NOT_COMPLETED'});
+ const providerRequestId=paused.calls[1].providerRequestId;
+ const retryBatch={stepId:second.batchId,providerRequestId,inputHash:second.inputHash,revision:paused.revision};
+ f.service.retryForAccount({...owner,confirmed:true,retryBatch,planHash:paused.planHash});
+ await f.restart();
+ const retry=await f.next();
+ assert.deepEqual(retry.material,second.material);
+ assert.notEqual(retry.batchId,second.batchId);
+ assert.equal(f.finish(retry,JSON.stringify(valueFor(retry))).progress.completed,2);
+ const late=f.service.reconcile({scope,readingId,batchId:second.batchId,providerRequestId,inputHash:second.inputHash,result:{text:bad}});
+ assert.equal(late.calls[1].processed,false);
+ const summary=await f.next();
+ assert.equal(summary.stepKind,'summary');
+ const final=f.finish(summary,JSON.stringify(valueFor(summary)));
+ assert.equal(final.phase,'completed');
+ assert.equal(final.calls.length,4);
+ assert.deepEqual(final.calls.map(call=>call.processed),[true,false,true,true]);
+ const paid=f.store().load(readingId).batches[1];
+ assert.equal(f.store().get('receipt',paid.receiptHash).result.text,bad);
+});

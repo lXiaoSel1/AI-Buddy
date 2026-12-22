@@ -1,3 +1,4 @@
+import {DSH_PREVIEW_NOTICE} from './dsh-preview-notice.mjs';
 import {PLUGIN_MAINTENANCE_BUSY} from './plugin-maintenance-client.mjs';
 import {createLocalCardGamesBundle,LOCAL_CARD_GAMES} from './local-card-games-bundle.mjs';
 import {createCardGamesArt} from './card-games-art.mjs';
@@ -98,7 +99,7 @@ export async function createPluginPlatform({root,build,dataRoot,legacyManager,vo
     try { return await run(); } finally { admittedMutations--; }
   }
   let dshComponentState={state:'missing'};
-  const componentManager=createInstallDshComponentManager({root,dataRoot,network,workerPath:join(build,'dsh-component-worker.mjs'),workerFactory:componentWorkerFactory,busy:()=>inflight>0||taskToolBackends.size>0||localCard?.busy()||bridge.busy()||busy(),onUpdate:value=>{dshComponentState=value;onUpdate(platform?.snapshot());}});
+  const componentManager=createInstallDshComponentManager({root,dataRoot,network,workerPath:join(build,'dsh-component-worker.mjs'),workerFactory:componentWorkerFactory,busy:()=>inflight>0||taskToolBackends.size>0||localCard?.busy()||bridge.busy()||busy(),onUpdate:value=>{dshComponentState=componentChanging&&value.installation?.state==='ready'?{...value,installation:{...value.installation,state:"installing",phase:"activating"}}:value;onUpdate(platform?.snapshot());}});
   const ffmpegManager=ffmpegManagerFactory({network,directory:join(dataRoot,'media-components','ffmpeg'),bundledTools:join(build,'bili-media'),bundledNotices:ffmpegBundledNotices,workerPath:join(build,'ffmpeg-component-worker.mjs'),workerFactory:ffmpegWorkerFactory,onUpdate:()=>onUpdate(platform?.snapshot())});
   let dependencyCoordinator;
   // Pages report open/closed/failed; plugin-embed.mjs listens so a closed separate window can come back to the main window.
@@ -227,14 +228,18 @@ export async function createPluginPlatform({root,build,dataRoot,legacyManager,vo
   const voiceAuthority=voice&&createVoicePackageAuthority({manager:legacyManager,runnerPath:join(build,'plugin-runner.cjs'),voiceTestFingerprint,quiesce:voice.quiesce,onChanged:()=>onUpdate(platform?.snapshot())});
   const voiceStatus=()=>voiceAuthority?.status()??[];
   const communityManager=voiceAuthority?{...legacyManager,action:voiceAuthority.action,prepareOffline:voiceAuthority.prepareOffline}:legacyManager;
-  const community=await createCommunityService({fetchImpl:network?.fetch,planDownload:network?.planDownload,root,dataRoot,legacyManager:communityManager,voiceEnabled:!!voiceAuthority,voiceTestFingerprint,dshBackend,automaticWorkAllowed,maintenanceAdmission,hostDependencies:{plan:value=>dependencyCoordinator.plan(value),run:value=>dependencyCoordinator.run(value)},busy:(key,ref,activationPlugin)=>dependencyCoordinator?.preparing()||componentChanging||(activationPlugin?communityCalls>0||bridge.busy(activationPlugin)||[...taskToolBackends].some(b=>b.usesPlugin(activationPlugin)):inflight>0||taskToolBackends.size>0||bridge.busy()||busy()),onUpdate:value=>onUpdate(platform?.snapshot()??value),onPackageState,onOpenClient:(descriptor,{external=false}={})=>external?clientHost.external(descriptor):clientHost.open(descriptor,{surface:embedScope.getStore()?.surface??null,panel:embedScope.getStore()?.panel??null}),onOpenExternal:openExternal});
+  const community=await createCommunityService({fetchImpl:network?.fetch,planDownload:network?.planDownload,root,dataRoot,legacyManager:communityManager,voiceEnabled:!!voiceAuthority,voiceTestFingerprint,dshBackend,automaticWorkAllowed,maintenanceAdmission,hostDependencies:{runtimeVersion:DSH_PREVIEW_NOTICE.componentVersion,plan:value=>dependencyCoordinator.plan(value),run:value=>dependencyCoordinator.run(value)},busy:(key,ref,activationPlugin)=>dependencyCoordinator?.preparing()||componentChanging||(activationPlugin?communityCalls>0||bridge.busy(activationPlugin)||[...taskToolBackends].some(b=>b.usesPlugin(activationPlugin)):inflight>0||taskToolBackends.size>0||bridge.busy()||busy()),onUpdate:value=>onUpdate(platform?.snapshot()??value),onPackageState,onOpenClient:(descriptor,{external=false}={})=>external?clientHost.external(descriptor):clientHost.open(descriptor,{surface:embedScope.getStore()?.surface??null,panel:embedScope.getStore()?.panel??null}),onOpenExternal:openExternal});
   const cardClientHost=createDshClientHost({BrowserWindow,session,openExternal,audit,onState:event=>{audit({type:'plugin-client',...event});clientEvents.emit('state',{kind:'card',...event});},appearance:pageAppearance});
   localCard=await createLocalCardGamesBundle({build,dataRoot,selectedRuntimeLock,voiceGamesServices:voiceGamesFacade,clientHost:cardClientHost,foreignInstalled:()=>community.snapshot().dsh.installed.some(record=>record.packageName===LOCAL_CARD_GAMES.packageName),onUpdate:()=>onUpdate(platform?.snapshot()),audit});
   function withLocalCard(snapshot){
     const card=localCard?.publicRecord();if(!card)return snapshot;
     return {...snapshot,dsh:{...snapshot.dsh,installed:[...snapshot.dsh.installed,card]}};
   }
-  async function installDshComponent({planId,signal,official=false}={}){if(componentChanging||localCard?.busy())throw error('运行组件忙碌，不能切换','DSH_COMPONENT_BUSY');componentChanging=true;componentGeneration++;try{const result=await componentManager.install({planId,signal,official});if(closed)return result;await localCard?.invalidate();const revokeRuntime=!!currentBackend||workBackends.size>0||community.snapshot().dsh.installed.some(row=>row.runtimeVerified||bridge.grants.get(row.pluginId)?.enabled);if(currentBackend){await currentBackend.close();currentBackend=null;currentLock=null;}for(const value of workBackends.values()){await workClientHost?.closePackage(value.record.packageKey);await value.backend.close();}workBackends.clear();runtimeDescriptors.clear();invalidateDshComponentVerification();selectedComponentLock=result.runtimeLockPath;componentChecked=true;if(revokeRuntime)await community.invalidateRuntime?.({phase:'component-changed'});for(const row of clientHost.snapshot())await clientHost.closeRuntime(row.runtimeId);return result;}finally{componentChanging=false;}}
+  async function installDshComponent({planId,signal,official=false}={}){if(componentChanging||localCard?.busy())throw error('运行组件忙碌，不能切换','DSH_COMPONENT_BUSY');componentChanging=true;componentGeneration++;try{const result=await componentManager.install({planId,signal,official});if(closed)return result;await localCard?.invalidate();const revokeRuntime=!!currentBackend||workBackends.size>0||community.snapshot().dsh.installed.some(row=>row.runtimeVerified||bridge.grants.get(row.pluginId)?.enabled);if(currentBackend){await currentBackend.close();currentBackend=null;currentLock=null;}for(const value of workBackends.values()){await workClientHost?.closePackage(value.record.packageKey);await value.backend.close();}workBackends.clear();runtimeDescriptors.clear();invalidateDshComponentVerification();selectedComponentLock=result.runtimeLockPath;componentChecked=true;if(revokeRuntime)await community.invalidateRuntime?.({phase:'component-changed'});for(const row of clientHost.snapshot())await clientHost.closeRuntime(row.runtimeId);return result;}catch(cause){if(dshComponentState.installation?.phase==='activating')dshComponentState={state:'failed',installation:{state:'failed',phase:'failed',error:{code:cause.code??'DSH_COMPONENT_INSTALL_FAILED'}}};throw cause;}finally{
+      componentChanging=false;
+      if(dshComponentState.installation?.phase==='activating')dshComponentState={...dshComponentState,installation:{...dshComponentState.installation,state:'ready',phase:'ready'}};
+      if(!closed)onUpdate(platform?.snapshot());
+    }}
   async function readyDsh(){
     if(runtimeLockPath){await trustedRuntimeDescriptor(runtimeLockPath);return {state:'ready',runtimeLockPath};}
     const status=await componentManager.status();dshComponentState=status;if(status.state==='ready'||status.state==='failed')return status;
@@ -400,12 +405,19 @@ export async function createPluginPlatform({root,build,dataRoot,legacyManager,vo
     if(operation==='bili-component-status')return ffmpegManager.status();
     if(operation==='bili-component-prepare'){if(dependencyCoordinator.active())throw error('Host dependency preparation is running','HOST_DEPENDENCY_BUSY');return ffmpegManager.prepare({repair:request.repair===true,official:request.official===true});}
     if(operation==='bili-component-cancel')return ffmpegManager.cancel({operationId:request.operationId});
-    if(operation==='dsh-component-status')return componentManager.status();
+    if(operation==='dsh-component-status'){
+      const generation=componentGeneration, value=await componentManager.status();
+      if(generation===componentGeneration&&!componentChanging)dshComponentState=value;
+      return dshComponentState;
+    }
     if(operation==='dsh-component-plan'){
       let descriptor;try{descriptor=JSON.parse(await readFile(join(build,'dsh-component.json'),'utf8'));}catch{throw error('本版本尚未附带已验证的DSH运行组件描述，请使用匹配的发行候选','DSH_COMPONENT_DESCRIPTOR_REQUIRED');}
       return planHostDshComponent({request,descriptor,manager:componentManager,chooseArchive:chooseComponentArchive});
     }
-    if(operation==='dsh-component-cancel')return componentManager.cancel();
+    if(operation==='dsh-component-cancel'){
+      if(request.planId&&request.planId!==dshComponentState.installation?.planId)return {cancelled:false};
+      return componentManager.cancel();
+    }
     // Fresh/cold preparation has no runtime or grant to revoke. Started backends
     // and verified/enabled grants still require the existing generation reset.
     if(operation==='dsh-component-install'){if(dependencyCoordinator.active())throw error('Host dependency preparation is running','HOST_DEPENDENCY_BUSY');return installDshComponent({planId:request.planId,official:request.official===true});}

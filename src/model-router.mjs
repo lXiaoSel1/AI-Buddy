@@ -9,6 +9,7 @@ import {ApiTransport} from './api-transport.mjs';
 import {supportsKimiCacheTtl} from './api-cache-capabilities.mjs';
 import {profileEffort,validateProfileEffort,cleanModelCatalog} from './reasoning-settings.mjs';
 import {modelSystemForSearch,nativeSearchCapability} from './native-search.mjs';
+import {imageBudgetForMessages} from './model-images.mjs';
 import {ModelImageProbe} from './model-image-probe.mjs';
 const turnCancelled=cause=>Object.assign(Error('对话已取消',cause?{cause}:undefined),{code:'ABORT_ERR'});
 const chatDisabled=()=>Object.assign(Error('联网聊天关闭'),{code:'R95_MODEL_DISABLED'});
@@ -157,7 +158,9 @@ export class ModelRouter{
   // the model's declared output limit, 65536 or what the context window leaves.
   outputCeiling(profile,options){
     const model=profile.models?.find(m=>m.id===profile.model||m.model===profile.model),declared=Number(model?.maxOutputTokens??model?.max_output_tokens??model?.outputTokenLimit)||65536;
-    const capacity=this.budgetContext?.getStore()?.contextTokens??this.resolveContextCapacity({enabled:true,connectionId:profile.id}).tokens,input=Buffer.byteLength(JSON.stringify([options.system??'',options.messages??[]]),'utf8')+12;
+    const capacity=this.budgetContext?.getStore()?.contextTokens??this.resolveContextCapacity({enabled:true,connectionId:profile.id}).tokens;
+    const {textMessages,imageTokens}=imageBudgetForMessages(options.messages??[]);
+    const input=Buffer.byteLength(JSON.stringify([options.system??'',textMessages]),'utf8')+12+imageTokens;
     return Math.min(declared,65536,Math.max(256,capacity-input-64));
   }
   outputBudget(profile,options){

@@ -2,6 +2,9 @@
   "schemaVersion": 1,
   "kind": "ai-buddy-public-host-tests",
   "retainedTestFiles": [
+    "test/monitor-startup-stop.test.mjs",
+    "test/bili-vision-output-budget.test.mjs",
+    "test/component-navigation.test.mjs",
     "test/voice-builtin-provider.test.mjs",
     "test/voice-builtin-asr.test.mjs",
     "test/voice-builtin-host.test.mjs",

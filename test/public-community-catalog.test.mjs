@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createPluginManager} from '../src/plugin-manager.mjs';
 import {defaultPluginSource, OFFICIAL_SOURCE_DESCRIPTOR_URL, OFFICIAL_SOURCE_CATALOG_URL} from '../src/plugin-sources.mjs';
-import {createCommunityService} from '../src/community/service.mjs';
+import {createCommunityService, publicWebUrl} from '../src/community/service.mjs';
 import {communityDigest, verifyCommunityCatalog} from '../src/community/catalog.mjs';
 import {OFFICIAL_COMMUNITY_CATALOG_URL, OFFICIAL_COMMUNITY_FINGERPRINT, isOfficialCommunitySource, normalizeCommunitySource} from '../src/community/official-source.mjs';
 import {catalog, publisher, signed, simulatedBackend, setupCommunity} from './support/community-fixtures.mjs';
@@ -39,9 +39,36 @@ test('official discovery is lazy, single-flight and absent from repeated status/
   assert.equal(f.calls.length, 0); assert.equal(f.nativeCalls.length, 0);
   const opening = Promise.all([f.service.action({action: 'community-open'}), f.service.action({action: 'community-open'}), f.service.action({action: 'community-refresh'})]);
   await started.promise; assert.deepEqual(f.calls.map(row => row.url), [OFFICIAL_COMMUNITY_CATALOG_URL]); release.resolve();
-  for (const value of await opening) assert.equal(value.results[0].error.code, 'PLUGIN_SOURCE_FETCH_FAILED');
+  for (const value of await opening) assert.deepEqual(value.results[0].error, {
+    code: 'NETWORK_CONNECT_FAILED',
+    message: '连不上 raw.githubusercontent.com。检查网络，或者到 通用设置 → 网络 设置代理。也可以用离线导入。'
+  });
   for (let index = 0; index < 8; index++) { await f.service.action({action: 'community-open'}); await f.service.action({action: 'community-status'}); }
   assert.equal(f.calls.length, 1); await f.service.action({action: 'community-refresh'}); assert.equal(f.calls.length, 2);
+});
+
+test('invalid catalog JSON remains a source failure, not a network error', async t => {
+  const f = await officialFixture(t, async () => new Response('invalid-json'));
+  const value = await f.service.action({action: 'community-open'});
+  assert.equal(value.results[0].error.code, 'PLUGIN_SOURCE_FETCH_FAILED');
+  assert.equal(f.service.snapshot().community.works, 0);
+  assert.equal(f.calls.length, 1);
+});
+
+test('source cancellation while reading the body retains the reason and commits nothing', async t => {
+  const started = gate();
+  const f = await officialFixture(t, async (_url, {signal}) => new Response(new ReadableStream({
+    start(controller) {
+      signal.addEventListener('abort', () => controller.error(signal.reason), {once: true});
+    },
+    pull() { started.resolve(); }
+  }, {highWaterMark: 0})));
+  const opening = f.service.action({action: 'community-open'});
+  await started.promise;
+  await f.service.close();
+  assert.equal((await opening).results[0].error.code, 'COMMUNITY_CLOSED');
+  assert.equal(f.service.snapshot().community.works, 0);
+  await assert.rejects(readFile(join(f.root, 'local/community/catalog-cache-v1.json')), {code: 'ENOENT'});
 });
 
 test('default official -> actual public descriptor add -> restart keeps canonical community identity without rewriting legacy trust', async t => {
@@ -123,8 +150,41 @@ const oldPath = process.env.AI_BUDDY_PUBLIC_COMMUNITY_OLD, nextPath = process.en
 test('release gate: exact official default -> public source add -> restart -> old-local/public-patch upgrade', {skip: !oldPath || !nextPath}, async t => {
   const readEnvelope = async path => { const value = JSON.parse(await readFile(path, 'utf8')); return value.sources?.official?.envelope ?? value; };
   const old = await readEnvelope(oldPath), next = await readEnvelope(nextPath), f = await officialFixture(t, async () => Response.json(old));
-  assert.equal(f.calls.length, 0); assert.equal((await f.service.action({action: 'community-open'})).results[0].ok, true); assert.deepEqual(JSON.parse(await readFile(join(f.root, 'local/community/catalog-cache-v1.json'), 'utf8')).sources.official.envelope, old);
+  const cacheFile = join(f.root, 'local/community/catalog-cache-v1.json');
+  const historicalLocal = old.payload.works.some(work => work.releases.some(({package: pkg}) =>
+    pkg.spec?.kind === 'tarball' && !publicWebUrl(pkg.spec.value)?.startsWith('https://')));
+  assert.equal(f.calls.length, 0);
+  const opening = (await f.service.action({action: 'community-open'})).results[0];
+  if (historicalLocal) {
+    // Old installations may already have a signed local catalog. New downloads
+    // from the public discovery endpoint must never accept those local URLs.
+    assert.equal(opening.error.code, 'COMMUNITY_OFFICIAL_LOCAL_CATALOG');
+    assert.equal(f.service.snapshot().community.works, 0);
+    await assert.rejects(readFile(cacheFile), {code: 'ENOENT'});
+    const verified = verifyCommunityCatalog(old, defaultPluginSource());
+    await f.service.close();
+    const cached = envelope => JSON.stringify({schemaVersion: 1, sources: {official: {
+      envelope, cachedAt: verified.generatedAt,
+      watermark: {generatedAt: verified.generatedAt, digest: verified.verified.payloadSha256}
+    }}});
+    const tampered = structuredClone(old);
+    tampered.payload.works[0].name += ' (changed)';
+    await writeFile(cacheFile, cached(tampered), {flag: 'wx'});
+    const callsBefore = f.calls.length;
+    await f.restart();
+    assert.equal(f.service.snapshot().community.works, 0, 'a modified legacy cache cannot pass signature verification');
+    await f.service.close();
+    await writeFile(cacheFile, cached(old));
+    await f.restart();
+    assert.equal(f.calls.length, callsBefore);
+    assert.equal(f.service.snapshot().community.works, old.payload.works.length);
+    const clean = await officialFixture(t, async () => Response.json(next));
+    assert.equal((await clean.service.action({action: 'community-open'})).results[0].ok, true);
+    assert.deepEqual(JSON.parse(await readFile(join(clean.root, 'local/community/catalog-cache-v1.json'), 'utf8')).sources.official.envelope, next);
+  } else assert.equal(opening.ok, true);
+  assert.deepEqual(JSON.parse(await readFile(cacheFile, 'utf8')).sources.official.envelope, old);
   for (const packageName of ['@ai-buddy/bilibili-companion', '@ai-buddy/qq-connect']) { const work = old.payload.works.find(row => row.packageName === packageName), plan = await f.service.action({action: 'dsh-plan', sourceId: 'official', id: work.id}); await f.service.action({action: 'dsh-install', planId: plan.planId, grantedCapabilities: plan.declaredCapabilities}); await f.service.drainMaintenance(); }
+  if (historicalLocal) assert.deepEqual(f.service.snapshot().dsh.installed.map(row => [row.packageName, row.exactVersion]).sort(), [['@ai-buddy/bilibili-companion', '2.0.10'], ['@ai-buddy/qq-connect', '2.0.5']]);
   await f.addOfficial(); assert.equal((await f.service.resolveTrustedSource('official')).descriptorId, 'ai-buddy.extensions'); assert.equal(verifyCommunityCatalog(old, f.manager.resolveTrustedSource('official')).verified.payloadSha256, communityDigest(old.payload));
   const before = f.calls.length; await f.restart(); assert.equal(f.calls.length, before); f.setMetadata(async () => Response.json(next)); assert.equal((await f.service.action({action: 'community-open'})).results[0].ok, true);
   const expected = [['ai-buddy.bilibili-companion', '2.0.11'], ['ai-buddy.qq-connect', '2.0.6']], {updates} = await f.service.action({action: 'community-check-updates'}); assert.deepEqual(updates.map(row => [row.workId, row.to]).sort(), expected);

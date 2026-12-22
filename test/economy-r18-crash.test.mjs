@@ -309,6 +309,13 @@ function normalizeExpectedDifferences(candidate){
  const merges={hunger:30,'pre-manual':26,'pre-auto':52};
  const links={manual:'pre-manual',automatic:'pre-auto'};
  return candidate.map(([table,rows])=>{
+  if(table==='meta'){
+   // This one-time migration postdates r17. Check the exact marker separately
+   // and keep the original row order for every row shared with r17.
+   const key='mealDisabledRetryMigrationV1';
+   assert.deepEqual(rows.filter(row=>row.key===key).map(row=>({...row})),[{key,value:'true'}]);
+   return [table,rows.filter(row=>row.key!==key)];
+  }
   if(table==='meals'){
    assert.deepEqual(rows.map(row=>row.id),['manual','automatic']);
    return [table,rows.map(row=>{
@@ -363,6 +370,6 @@ test('pinned r17 process-local implementation agrees with r18 for all common per
  assert.deepEqual(common,reference);
  t.diagnostic('Pinned r17 '+r17Commit+'; 3 completed hands per game; '+common.length+
   ' tables; '+common.reduce((total,[,rows])=>total+rows.length,0)+' exact common rows');
- t.diagnostic('Specified differences verified: 3 hunger-merge commands, 2 consume hungerRequestId receipt fields, and 2 obsolete meals cancelled by r19');
+ t.diagnostic('Specified differences verified: 3 hunger-merge commands, 2 consume hungerRequestId receipt fields, 2 obsolete meals cancelled by r19, and the disabled-chat meal retry migration marker');
  t.diagnostic('Frozen source SHA-256 files:\n'+frozen.manifest.join('\n'));
 });

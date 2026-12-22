@@ -1,9 +1,25 @@
 import {Worker} from 'node:worker_threads';
+import {lstat} from 'node:fs/promises';
+import {join} from 'node:path';
+import {assertPluginTreeNoLinks} from '../plugin-archive.mjs';
 import {replyNetworkRoute} from '../network-worker.mjs';
 import {createDshComponentManager,DSH_SOURCE_COMMIT} from './component-manager.mjs';
 import {assertPublicDshComponentDescriptor,DSH_PUBLIC_COMPONENT} from './component-download.mjs';
 const fault=(message,code)=>Object.assign(Error(message),{code});
 const cancelled=()=>fault('Component installation cancelled','ABORT_ERR');
+
+// A partial file is only a progress hint. The downloader still validates
+// range responses, final length and digest before the runtime can be used.
+async function interruptedDownload(destinationRoot){
+  const {sha256,bytes}=DSH_PUBLIC_COMPONENT;
+  const path=join(destinationRoot,'downloads',sha256+'.tgz.partial');
+  try{
+    await assertPluginTreeNoLinks(path);
+    const info=await lstat(path);
+    if(info.isFile()&&info.nlink===1&&info.size>0&&info.size<=bytes)
+      return {state:'interrupted',phase:'interrupted',receivedBytes:info.size,totalBytes:bytes};
+  }catch{/* Absent or unsafe paths give no hint. */}
+}
 
 // The request can select the native picker, but cannot supply download identities
 // or a path. Both online and advanced local plans retain the host release pins.
@@ -40,7 +56,14 @@ export function createManagedDshComponentManager({destinationRoot,network,busy=(
   }
   async function status(){
     if(operation||checked||closed)return snapshot();
-    if(!checking){const entry=workerTask('status');checking=entry.promise.then(value=>{current=value;checked=true;return snapshot();}).finally(()=>{if(active===entry)active=null;checking=null;});}
+    if(!checking){
+      const entry=workerTask('status');
+      checking=entry.promise.then(async value=>{
+        const partial=value.state==='missing'?await interruptedDownload(destinationRoot):null;
+        if(partial&&installation.state==='idle'&&!operation)installation=partial;
+        current=value;checked=true;return snapshot();
+      }).finally(()=>{if(active===entry)active=null;checking=null;});
+    }
     return checking;
   }
   async function plan(input){

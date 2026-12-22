@@ -16,7 +16,7 @@
 
 **AI Buddy app** (this repository) · [Bilibili Companion plugin](https://github.com/lXiaoSel1/AI-Buddy-Bilibili) · [QQ Connect plugin](https://github.com/lXiaoSel1/AI-Buddy-QQ) · [Card Games plugin](https://github.com/lXiaoSel1/AI-Buddy-Card-Games) · [Voice plugins](https://github.com/lXiaoSel1/AI-Buddy-Voice)
 
-<!-- ai-buddy-source-version: 2.1.0 -->
+<!-- ai-buddy-source-version: 2.1.1 -->
 **Current release: [v2.1.0](https://github.com/lXiaoSel1/ai-buddy/releases/tag/v2.1.0)** · What changed in this version:
 
 - **A new Galgame stage**: private and group chats use a large stage, with the portrait standing in the scene, the dialogue box along the bottom, and replies shown sentence by sentence. Each of the 11 characters has 22 expressions that change with her lines. If you prefer the old look, switch back to "Classic" in settings. Chat history loads page by page, and character cards, conversations and chat history are now stored in local SQLite.

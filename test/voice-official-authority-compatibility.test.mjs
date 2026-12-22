@@ -37,7 +37,13 @@ for (const version of ['1.0.1', '1.0.2', '1.0.3']) {
     const archives = new Map();
     for (const item of packages) {
       const directory = item.manifest.id.slice('ai-buddy.'.length);
-      const bytes = await readFile(join(originalPackages[version], directory, `${item.manifest.id}-${version}.zip`));
+      const filename = `${item.manifest.id}-${version}.zip`;
+      const bytes = await readFile(join(originalPackages[version], directory, filename)).catch(error => {
+        // The downloaded release assets share a flat directory. Apply the
+        // exact same signed archive checks as for the per-engine build tree.
+        if (error.code !== 'ENOENT') throw error;
+        return readFile(join(originalPackages[version], filename));
+      });
       assert.equal(bytes.length, item.archive.bytes, item.manifest.id + ' original byte count');
       assert.equal(createHash('sha256').update(bytes).digest('hex'), item.archive.sha256, item.manifest.id + ' original published SHA-256');
       archives.set(item.archive.url, bytes);

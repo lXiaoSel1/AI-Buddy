@@ -1,7 +1,9 @@
 // Closing is an admission barrier, not a timeout. In particular, an accepted
 // companion log append must finish before the monitor flushes and acknowledges.
-export function createMonitorWorkerLifecycle({ready,run,close,postMessage,closePort=()=>{}}={}){
- if([run,close,postMessage,closePort].some(fn=>typeof fn!=='function'))throw Error('Invalid monitor worker lifecycle');
+// stop(): a close request first asks startup work (the first history read) to stop early, so the close
+// barrier below does not wait minutes for it (d2m s-quit-slow). close() itself still runs after ready.
+export function createMonitorWorkerLifecycle({ready,run,close,stop=()=>{},postMessage,closePort=()=>{}}={}){
+ if([run,close,stop,postMessage,closePort].some(fn=>typeof fn!=='function'))throw Error('Invalid monitor worker lifecycle');
  const inFlight=new Set();let closing=false,closed=false,closeAttempt=null;
  function report(error,message){
   if(message?.type==='source-action'||message?.type==='managed-work-source')postMessage({type:'source-result',id:message.id,error:error.message,...error.code?{code:error.code}:{}});
@@ -10,6 +12,7 @@ export function createMonitorWorkerLifecycle({ready,run,close,postMessage,closeP
  function requestClose(){
   closing=true;
   if(closeAttempt)return closeAttempt;
+  try{stop();}catch{}
   closeAttempt=(async()=>{
    // A failed initialization must still release its resources. Previously
    // admitted operations handle/report their own errors and cannot be dropped.

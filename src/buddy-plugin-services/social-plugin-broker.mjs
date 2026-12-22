@@ -1,5 +1,5 @@
 import {parseModelResponseObject} from './model-response-object.mjs';
-import {validFullReadingUnderstanding,parseFullReadingUnderstanding} from './bili-full-reading.mjs';
+import {validFullReadingUnderstanding,parseFullReadingUnderstanding,normalizedFullReadingResponse} from './bili-full-reading.mjs';
 import {fullReadingAuthority,fullReadingModel,assertFullReadingModel} from './bili-full-reading-authority.mjs';
 import {buildQqMessageEnvelope,parseQqMessageSegments,validateQqReplyStylePolicy} from './qq-message-envelope.mjs';
 import {createSocialRuntimeJournal,socialScopeSnapshot,markModelNotSubmitted,modelNotSubmittedError} from './social-runtime-journal.mjs';
@@ -330,7 +330,18 @@ export function createSocialPluginBroker({dataRoot,accounts,transport,bridge,get
     if(processed&&fullReadingValidation&&!accepted)return reading;
     journal.markReconciled({id:record.id,input:record.input,scope:record.scope});
     if(completed?.processed!==processed||!record.reconciled)auditPaidRecovery(original,generation,'receipt-projected');
-    return {...reading,recoveredResults:[{readingId:owner.readingId,planHash:reading.planHash,stepId:latest,stepKind:proof.stepKind,inputHash:proof.inputHash,providerRequestId:result.requestId,material:copy(record.input.material),understanding:safeModelResult(original,understanding),...(accepted?{fullReadingValidation:accepted,result:safeModelResult(original,result)}:{}),...(!processed?{receiptKind:'invalid',schemaInvalid:!schemaValid,result:safeModelResult(original,result)}:{})}]};
+    // Only offer another paid call after journal, immutable source, provider
+    // receipt, account and current grant have all been checked. This GET never
+    // grants permission. A previous approval can survive a lost IPC response.
+    const retry={};
+    if(!processed&&reading.confirmed&&reading.phase==='paused'&&!reading.needsReview&&
+       reading.calls.at(-1)?.stepId===latest&&typeof api.retryForAccount==='function'){
+     const grant=proof.approvedRetry;
+     const details={stepId:latest,inputHash:proof.inputHash,providerRequestId:result.requestId,revision:grant?.revision??reading.revision};
+     if(grant)retry.approvedRetry=details;
+     else retry.retryBatch=details;
+    }
+    return {...reading,...retry,recoveredResults:[{readingId:owner.readingId,planHash:reading.planHash,stepId:latest,stepKind:proof.stepKind,inputHash:proof.inputHash,providerRequestId:result.requestId,material:copy(record.input.material),understanding:safeModelResult(original,understanding),...(accepted?{fullReadingValidation:accepted}:{}),...(!processed?{receiptKind:'invalid',schemaInvalid:!schemaValid}:{}),...(accepted||!processed||normalizedFullReadingResponse(result)?{result:safeModelResult(original,result)}:{})}]};
    }
    return reading;
   }
@@ -358,7 +369,17 @@ export function createSocialPluginBroker({dataRoot,accounts,transport,bridge,get
     if(op==='get')return recoverFullReading(identity,owner,{signal,check});
     if(op==='image')return api.readImageForAccount({...owner,ref:p.ref});
     if(op==='open'){if(row.management.action!=='reading.open'||typeof p.activityId!=='string'||p.activityId.length>300)throw fail('TRUSTED_UI_PRINCIPAL_REQUIRED');api.getForAccount(owner);return onReadingOpen({activityId:p.activityId});}
-    if(op==='confirm'||op==='continue'){if(row.management.action!=='reading.'+op||p.confirmed!==true)throw fail('TRUSTED_UI_PRINCIPAL_REQUIRED');return api.confirmForAccount({...owner,planHash:p.planHash,confirmed:true});}
+    if(op==='confirm'||op==='continue'){
+     if(row.management.action!=='reading.'+op||p.confirmed!==true)throw fail('TRUSTED_UI_PRINCIPAL_REQUIRED');
+     if(Object.hasOwn(p,'retryBatch')){
+      if(op!=='continue')throw fail('TRUSTED_UI_PRINCIPAL_REQUIRED');
+      const current=await recoverFullReading(identity,owner,{signal,check});
+      const proof=current.retryBatch;
+      if(!proof||!Object.keys(proof).every(key=>proof[key]===p.retryBatch?.[key]))throw fail('BILI_CONTROL_STALE');
+      return api.retryForAccount({...owner,planHash:p.planHash,confirmed:true,retryBatch:proof});
+     }
+     return api.confirmForAccount({...owner,planHash:p.planHash,confirmed:true});
+    }
     if(op==='pause'||op==='stop'){if(row.management.action!=='reading.'+op&&!(op==='stop'&&row.management.action==='reading.replan'))throw fail('TRUSTED_UI_PRINCIPAL_REQUIRED');const replan=op==='stop'&&row.management.action==='reading.replan';if(replan&&(p.onlyIfUnconfirmed!==true||typeof p.planHash!=='string'||!Number.isSafeInteger(p.revision)))throw fail('BILI_CONTROL_STALE');return api[op+'ForAccount']({...owner,...(replan?{onlyIfUnconfirmed:true,planHash:p.planHash,revision:p.revision}:{})});}throw fail('BILI_VISION_OPERATION_INVALID');
    }
    if(row.channel!=='bilibili'||p.connectionRef&&p.connectionRef!==row.account.ref)throw fail('BILI_VISION_SCOPE_DENIED');const guarded=async()=>{await check();verify(row,identity);await checkLease(row,p,{signal});};await guarded();
@@ -452,9 +473,16 @@ export function createSocialPluginBroker({dataRoot,accounts,transport,bridge,get
   row.models.set(result.requestId,{result:copy(result),material:copy(payload.material??null),video:copy(payload.video??null),observations:[...row.observations]});
    await check();await checkLease(row,payload,{signal});verify(row,identity);signal?.throwIfAborted();attemptFor(row,payload.leaseId)?.owner?.check();
    const {hostMaterial,hostVideo,hostReadingMode,hostReadingId,completedAt,...publicResult}=result;
-   if(full&&typeof biliVision.fullReading.reconcile==='function')biliVision.fullReading.reconcile({scope:visionScope(row),readingId:payload.readingId,batchId:payload.stepId,inputHash:fullProof.inputHash,providerRequestId:publicResult.requestId,result:publicResult});
+   let reconciled;
+   if(full&&typeof biliVision.fullReading.reconcile==='function')reconciled=biliVision.fullReading.reconcile({scope:visionScope(row),readingId:payload.readingId,batchId:payload.stepId,inputHash:fullProof.inputHash,providerRequestId:publicResult.requestId,result:publicResult});
    journal.completeObserved({id:requestKey,input:journalInput,scope:row});const safe=safeModelResult(row,publicResult);
-   if(full){delete safe.fullReadingValidation;const accepted=biliVision.fullReading.receiptValidation?.({scope:visionScope(row),readingId:payload.readingId,batchId:payload.stepId,providerRequestId:publicResult.requestId});if(accepted)safe.fullReadingValidation=accepted;}
+   if(full){delete safe.fullReadingValidation;const accepted=biliVision.fullReading.receiptValidation?.({scope:visionScope(row),readingId:payload.readingId,batchId:payload.stepId,providerRequestId:publicResult.requestId});if(accepted)safe.fullReadingValidation=accepted;
+    // Older plugins validate the model envelope strictly. Return a derived projection
+    // only after the host accepted that exact response. The journal stays unchanged.
+    if(reconciled?.calls?.at(-1)?.stepId===payload.stepId&&reconciled.calls.at(-1).processed&&normalizedFullReadingResponse(publicResult)){
+     safe.understanding=safeModelResult(row,parseFullReadingUnderstanding(publicResult));
+    }
+   }
    if(qqReply&&typeof safe.text==='string')safe.text=filterReplySourceLabels(safe.text,{requestText:messages.map(message=>{try{const envelope=JSON.parse(message.content);return envelope.kind==='qq-message'?envelope.segments.filter(part=>part.type==='text').map(part=>part.text).join('\n'):message.content;}catch{return message.content;}}).join('\n')});return safe;
   }catch(error){throw vision&&!enteredJournal?modelNotSubmittedError(error):error;}
  };
