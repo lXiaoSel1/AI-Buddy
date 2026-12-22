@@ -5,3 +5,4 @@
 - Bilibili vision requests reserve context for frames. Counting encoded image bytes as text could cut off responses prematurely. An already submitted vision request is never retried automatically at a higher output limit.
 - With Bilibili Companion 2.0.19, some formatting errors can be resolved from saved responses. Insufficient evidence still pauses reading. Repeating a failed segment requires confirmation and may incur a new charge.
 - Fixed network errors reported after a catalog request was cancelled and a premature runtime check during initial setup.
+- Fixed a race that could lose a recorded draft when the group composer first appeared. You can still edit the draft and send it yourself.

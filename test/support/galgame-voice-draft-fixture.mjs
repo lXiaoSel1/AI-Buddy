@@ -18,11 +18,19 @@ export async function run(root){
  for(const locale of ['zh-CN','en'])for(const theme of ['deepseek','claude','kimi']){
   setLocale(locale);
   applyAppearance({theme});
+  // A queued transcription can arrive as soon as the new editor is mounted,
+  // before the first paint. Dispatch exactly once, never poll or replay it.
+  const selector='[data-fixture-case='+locale+theme+'] .dialogue-shell textarea';
+  const observer=new MutationObserver(()=>{
+   if(!document.querySelector(selector))return;
+   observer.disconnect();
+   window.dispatchEvent(new CustomEvent('ai-buddy:voice-draft',{detail:{text:'可编辑夹具录音',scope:{conversationId:group.id}}}));
+  });
+  observer.observe(document.body,{subtree:true,childList:true});
   root.render(h('div',{key:locale+theme,'data-fixture-case':locale+theme,className:'gx-redesign grp','data-stage-scheme':document.documentElement.dataset.scheme,style:{position:'relative',width:1100,height:700}},
    h(CompanionGroupDialogue,{state,request:async()=>({}),stageUi:{inputOpen:true},classic:false}),
   ));
-  const editor=await waitFor(()=>document.querySelector('[data-fixture-case='+locale+theme+'] .dialogue-shell textarea'));
-  window.dispatchEvent(new CustomEvent('ai-buddy:voice-draft',{detail:{text:'可编辑夹具录音',scope:{conversationId:group.id}}}));
+  const editor=await waitFor(()=>document.querySelector(selector));
   await waitFor(()=>editor.value==='可编辑夹具录音');
   const status=[...document.querySelectorAll('.dialogue-shell small')].find(node=>node.textContent===t('来自录音')+' · '+t('可以先改再发'));
   if(!visible(status))throw Error('Recorded draft source is hidden in '+locale+' '+theme);
