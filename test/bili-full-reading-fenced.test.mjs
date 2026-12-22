@@ -224,6 +224,28 @@ for(const scenario of ['empty observation','empty summary','empty notes','duplic
   if(!accepted)await assert.rejects(f.service.read({scope,readingId}),{code:'BILI_FULL_MATERIAL_NOT_COMPLETED'});
  });
 
+test('F2 legacy verified summary keeps its original segment citation after restart',async t=>{
+ const f=await fixture(t),segment=await f.next();
+ f.finish(segment,JSON.stringify(valueFor(segment)));
+ const batch=await f.next(),value=valueFor(batch),earlier=segment.material.items[0].id;
+ value.evidenceRefs.push(earlier);
+ const result={text:JSON.stringify(value)};
+ assert.equal(f.finish(batch,result.text).phase,'completed');
+ // Restore the original accepted segment format from before notes became mandatory.
+ const disk=f.store(),reading=disk.load(readingId),source=reading.batches[0],summary=reading.batches.at(-1);
+ const receipt=disk.get('receipt',source.receiptHash);
+ receipt.result.text=JSON.stringify({...valueFor(segment),notes:''});
+ source.receiptHash=disk.put('receipt',receipt);disk.save(reading);
+ await f.restart();
+ const query={scope,readingId,batchId:batch.batchId,inputHash:batch.inputHash,providerRequestId:summary.providerRequestId,result};
+ const checked=f.service.inspectReceipt(query);
+ assert.equal(checked.schemaValid,true);
+ assert.deepEqual(checked.fullReadingValidation,f.service.receiptValidation(query));
+ assert.deepEqual(checked.fullReadingValidation.ignoredEvidenceRefs,[earlier]);
+ assert.deepEqual(checked.understanding.evidenceRefs,batch.material.items.map(item=>item.id));
+ assert.equal(f.service.get({scope,readingId}).finalProcessed,true);
+});
+
 test('F2 historical processed receipts keep their original coverage and never become retryable',async t=>{
  const f=await fixture(t,{duration:12}),b=await f.next();
  f.finish(b,JSON.stringify(valueFor(b)));

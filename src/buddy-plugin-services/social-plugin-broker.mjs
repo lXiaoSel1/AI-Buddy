@@ -543,14 +543,19 @@ export function createSocialPluginBroker({dataRoot,accounts,transport,bridge,get
     const api=biliVision.fullReading,scope=visionScope(row),readingId=model.result.hostReadingId,reading=api.get({scope,readingId});
     if(payload.activityId!==readingId||reading.phase!=='completed'||reading.coverage?.complete!==true||reading.finalProcessed!==true||reading.finalProviderRequestId!==payload.providerRequestId)throw fail('BILI_FULL_COVERAGE_INCOMPLETE');
     const accepted=api.receiptValidation?.({scope,readingId,batchId:reading.finalBatchId,providerRequestId:payload.providerRequestId});
-    if(accepted){
+    const ids=new Set(model.material.items.map(item=>item.id));
+    // Before using legacy admission rules, bind the final response to both
+    // the stored request and its processed provider receipt.
+    if(accepted||!validFullReadingUnderstanding(parsed,ids)){
+     if(!api.verifyRecoveryMaterial||!api.inspectReceipt)throw fail('BILI_FULL_COVERAGE_INCOMPLETE');
      const proof=api.verifyRecoveryMaterial({scope,readingId,batchId:reading.finalBatchId,material:model.material,visualMaterialRefs:[]});
      const {hostMaterial,hostVideo,hostReadingMode,hostReadingId,completedAt,...result}=model.result;
      const checked=api.inspectReceipt({scope,readingId,batchId:reading.finalBatchId,inputHash:proof.inputHash,providerRequestId:payload.providerRequestId,result});
-     if(!checked.schemaValid||hash(checked.fullReadingValidation)!==hash(accepted))throw fail('BILI_FULL_COVERAGE_INCOMPLETE');
+     if(!checked.schemaValid||hash(checked.fullReadingValidation??null)!==hash(accepted??null)||
+        !validFullReadingUnderstanding(checked.understanding,ids,{processed:true}))throw fail('BILI_FULL_COVERAGE_INCOMPLETE');
      parsed=checked.understanding;
     }
-    if(!validFullReadingUnderstanding(parsed,new Set(model.material.items.map(item=>item.id))))throw fail('BILI_FULL_COVERAGE_INCOMPLETE');
+    if(parsed.completedMaterial!==true)throw fail('BILI_FULL_COVERAGE_INCOMPLETE');
    }
    if(parsed.summary!==payload.summaryCandidate||!Array.isArray(parsed.evidenceRefs)||!parsed.evidenceRefs.length||parsed.evidenceRefs.some(id=>!model.material.items.some(i=>i.id===id)))throw fail('BUDDY_EVIDENCE_CONFLICT');
    const evidence=r95().socialHost.recordContextEvidence({pluginId:identity.pluginId,contextRef:row.contextRef,nativeEvidenceId:model.result.requestId,sourceKind:'bilibili-watch',stage:'understood',status:'completed',text:parsed.summary,occurredAt:model.result.completedAt,evidenceRefs:parsed.evidenceRefs});ref=evidence.eventRef;

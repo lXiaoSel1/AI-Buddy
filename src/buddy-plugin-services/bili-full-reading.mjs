@@ -200,7 +200,7 @@ export function createBiliFullReading({directory,acquireMedia,now=Date.now,stora
   ensure(prior.readingId===r.readingId&&prior.batchId===batch.batchId&&prior.requestHash===batch.requestHash&&prior.providerRequestId===batch.providerRequestId&&prior.finishedAt===batch.finishedAt,'BILI_FULL_SOURCE_MISMATCH');
   return prior;
  }
- function earlierSegmentEvidence(r,batch,pending){
+ function earlierSegmentEvidence(r,batch,pending,admission){
   const done=completedSet(r);
   for(const source of r.batches){
    if(source===batch)break;
@@ -210,7 +210,8 @@ export function createBiliFullReading({directory,acquireMedia,now=Date.now,stora
    if(!notes.length&&!material.length)continue;
    const request=boundRequest(r,source),receipt=boundReceipt(r,source),value=parseFullReadingUnderstanding(receipt.result);
    const ids=new Set(request.batch.material.items.map(item=>item.id));
-   if(!validFullReadingUnderstanding(value,ids)||value.completedMaterial!==true)continue;
+   // Both source and summary must already be processed to use the old schema.
+   if(!validFullReadingUnderstanding(value,ids,admission)||value.completedMaterial!==true)continue;
    for(const id of material)if(ids.has(id))pending.delete(id);
    if(notes.length)for(const {id,text} of sourceNotePieces(r,source.batchId,value)){
     if(!pending.has(id))continue;
@@ -227,7 +228,7 @@ export function createBiliFullReading({directory,acquireMedia,now=Date.now,stora
   if(batch.stepKind!=='summary'||!Array.isArray(raw?.evidenceRefs)||!raw.evidenceRefs.every(id=>typeof id==='string'))return {understanding:raw,schemaValid:false};
   const understanding={...raw,evidenceRefs:raw.evidenceRefs.filter(id=>ids.has(id))};
   const ignoredEvidenceRefs=[...new Set(raw.evidenceRefs.filter(id=>!ids.has(id)))];
-  if(!ignoredEvidenceRefs.length||!validFullReadingUnderstanding(understanding,ids,admission)||!earlierSegmentEvidence(r,batch,new Set(ignoredEvidenceRefs)))return {understanding:raw,schemaValid:false};
+  if(!ignoredEvidenceRefs.length||!validFullReadingUnderstanding(understanding,ids,admission)||!earlierSegmentEvidence(r,batch,new Set(ignoredEvidenceRefs),admission))return {understanding:raw,schemaValid:false};
   return {understanding,schemaValid:true,fullReadingValidation:{rule:summaryEvidenceRule,ignoredEvidenceRefs}};
  }
  function validationBinding(r,batch){return {readingId:r.readingId,scopeHash:r.scopeHash,planHash:r.planHash,batchId:batch.batchId,inputHash:batch.inputHash,requestHash:batch.requestHash,receiptHash:batch.receiptHash,providerRequestId:batch.providerRequestId};}

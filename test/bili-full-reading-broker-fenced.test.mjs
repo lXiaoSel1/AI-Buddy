@@ -17,7 +17,7 @@ import {createModelSubmission} from '../src/model-submission.mjs';
 import {runR95Model} from '../src/r95-model-request.mjs';
 
 const png=Buffer.alloc(80);Buffer.from([137,80,78,71,13,10,26,10]).copy(png);png.writeUInt32BE(1009,16);png.writeUInt32BE(620,20);
-async function fixture(t,{summaryWithEarlierEvidence=false,badEvidence=false,extraMetadata=false,ordinaryFinal=false,aggregateRejected=false,official=false,notSent=false,unknown=false}={}){
+async function fixture(t,{summaryWithEarlierEvidence=false,badEvidence=false,extraMetadata=false,legacyEmptyNotes=false,ordinaryFinal=false,aggregateRejected=false,official=false,notSent=false,unknown=false}={}){
  const dataRoot=mkdtempSync(join(tmpdir(),'bili-fenced-broker-')),directory=join(dataRoot,'vision'),readingId='reading',identity={pluginId:'fenced-recovery-fixture',packageName:'@ai-buddy/bilibili-companion',exactVersion:'2.0.0',sourceDigest:'a'.repeat(64)};
  const account={ref:'account',accountId:'42',generation:1,enabled:true},model={id:'model',kind:'custom',protocol:'responses',model:'vision',models:[{id:'vision',inputModalities:['text','image']}]},state={lifeId:'life',calls:0};
  const media=async()=>{};media.fullSampling=async args=>{for(const sheet of args.sheets){args.signal?.throwIfAborted();await args.onSheet({...sheet,frames:sheet.frames.map(f=>({...f,decodedPTS:f.time+.001})),png});if(args.stopAfterSheets)break;}return {audio:'unavailable',transcript:[]};};
@@ -49,6 +49,7 @@ async function fixture(t,{summaryWithEarlierEvidence=false,badEvidence=false,ext
   ignored=understanding.evidenceRefs[0];await request();batch=await full.read({scope,readingId});assert.equal(batch.finalSummary,true);
   understanding.evidenceRefs=batch.material.items.map(item=>item.id);
   if(summaryWithEarlierEvidence)understanding.evidenceRefs.push(ignored);
+  if(legacyEmptyNotes)understanding.notes='';
   if(aggregateRejected)understanding.notes='Observed detail. '.repeat(600);
  }
  if(badEvidence)understanding.evidenceRefs=['fabricated'];
@@ -104,6 +105,26 @@ async function fixture(t,{summaryWithEarlierEvidence=false,badEvidence=false,ext
  const onAppendBridgeContext=fn=>{state.onAppendBridgeContext=fn;};
  return {state,account,activation,audit,manage,changeGrant,dropOriginalGrant,onAppendBridgeContext,continueReading,full,store,owner,batch,understanding,fresh,ignored,append,appendWithOriginalToken,appendResumed,entry:structuredClone(entry),original,immutable,get,restart:async()=>{await broker.close();broker=createSocialPluginBroker(options);}};
 }
+
+test('F2 legacy processed summary can append after restart without replay, but an unaccepted response cannot',async t=>{
+ const f=await fixture(t,{ordinaryFinal:true,legacyEmptyNotes:true});
+ // New admissions reject empty notes. Recreate only the old processed
+ // checkpoint, leaving the provider response and the journal untouched.
+ const current=await f.get();
+ assert.equal(current.phase,'paused');assert.equal(current.finalProcessed,false);
+ await assert.rejects(f.append(f.understanding.summary),{code:'BILI_FULL_COVERAGE_INCOMPLETE'});
+ const reading=f.store.load(f.owner.readingId),entry=reading.batches.at(-1);
+ assert.equal(entry.finalSummary,true);assert.equal(entry.processed,false);
+ entry.processed=true;entry.aggregationAccepted=true;
+ Object.assign(reading,{phase:'completed',finalBatchId:entry.batchId,completedAt:entry.finishedAt,modelReason:null});
+ f.store.save(reading);
+ await f.restart();
+ const view=await f.get();
+ assert.equal(view.finalProcessed,true);assert.equal(view.retryBatch,undefined);
+ assert.equal((await f.appendResumed(f.understanding.summary)).recorded,true);
+ assert.deepEqual(f.state.experience.evidenceRefs,f.understanding.evidenceRefs);
+ assert.equal(f.state.calls,2);assert.deepEqual(f.immutable(),f.original);
+});
 
 test('B2 broker recovers a paid final summary through reading.get and uses only current evidence',async t=>{
  const f=await fixture(t,{summaryWithEarlierEvidence:true}),callsBefore=f.state.calls;
