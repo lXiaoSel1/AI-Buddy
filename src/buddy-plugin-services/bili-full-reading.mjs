@@ -122,9 +122,13 @@ export function normalizedFullReadingResponse(result){
  const raw=rawFullReadingUnderstanding(result);
  return raw!=null&&JSON.stringify(raw)!==JSON.stringify(normalizeFullReading(raw));
 }
-export function validFullReadingUnderstanding(value,ids){
+export function validFullReadingUnderstanding(value,ids,{processed=false}={}){
  const keys=['summary','notes','evidenceRefs','completedMaterial','shareWorthy','shareText','interestTags','commentWorthy'];
- return !!(value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).every(k=>keys.includes(k))&&typeof value.summary==='string'&&value.summary.length<=10000&&typeof value.notes==='string'&&value.notes.length<=100000&&typeof value.shareText==='string'&&value.shareText.length<=3000&&['completedMaterial','shareWorthy','commentWorthy'].every(k=>typeof value[k]==='boolean')&&Array.isArray(value.evidenceRefs)&&value.evidenceRefs.length>0&&value.evidenceRefs.length<=ids.size&&value.evidenceRefs.every(id=>typeof id==='string'&&ids.has(id))&&Array.isArray(value.interestTags)&&value.interestTags.length<=5&&value.interestTags.every(tag=>typeof tag==='string'&&tag.length<=100));
+ return !!(value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).every(k=>keys.includes(k))&&typeof value.summary==='string'&&value.summary.length<=10000&&typeof value.notes==='string'&&value.notes.length<=100000&&typeof value.shareText==='string'&&value.shareText.length<=3000&&['completedMaterial','shareWorthy','commentWorthy'].every(k=>typeof value[k]==='boolean')&&Array.isArray(value.evidenceRefs)&&value.evidenceRefs.length>0&&value.evidenceRefs.length<=ids.size&&value.evidenceRefs.every(id=>typeof id==='string'&&ids.has(id))&&
+  // A durable processed batch predates admission hardening. Reading its
+  // receipt must not change coverage or demand a second payment.
+  (processed||value.summary.trim().length>0&&value.notes.trim().length>0&&new Set(value.evidenceRefs).size===value.evidenceRefs.length)&&
+  Array.isArray(value.interestTags)&&value.interestTags.length<=5&&value.interestTags.every(tag=>typeof tag==='string'&&tag.length<=100));
 }
 export function createBiliFullReading({directory,acquireMedia,now=Date.now,storageBytes=2*1024*1024*1024,onStorageWrite=()=>{},onSummaryEvidenceIgnored=()=>{}}={}){
  ensure(isAbsolute(directory??''),'BILI_FULL_DIRECTORY_REQUIRED');const root=join(directory,'full-v1'),records=join(root,'readings'),images=join(root,'images');mkdirSync(records,{recursive:true});mkdirSync(images,{recursive:true});
@@ -218,11 +222,12 @@ export function createBiliFullReading({directory,acquireMedia,now=Date.now,stora
  }
  function inspectUnderstanding(r,batch,request,result){
   const raw=parseFullReadingUnderstanding(result),ids=new Set(request.batch.material.items.map(item=>item.id));
-  if(validFullReadingUnderstanding(raw,ids))return {understanding:raw,schemaValid:true};
+  const admission={processed:batch.status==='completed'&&batch.processed===true};
+  if(validFullReadingUnderstanding(raw,ids,admission))return {understanding:raw,schemaValid:true};
   if(batch.stepKind!=='summary'||!Array.isArray(raw?.evidenceRefs)||!raw.evidenceRefs.every(id=>typeof id==='string'))return {understanding:raw,schemaValid:false};
   const understanding={...raw,evidenceRefs:raw.evidenceRefs.filter(id=>ids.has(id))};
   const ignoredEvidenceRefs=[...new Set(raw.evidenceRefs.filter(id=>!ids.has(id)))];
-  if(!ignoredEvidenceRefs.length||!validFullReadingUnderstanding(understanding,ids)||!earlierSegmentEvidence(r,batch,new Set(ignoredEvidenceRefs)))return {understanding:raw,schemaValid:false};
+  if(!ignoredEvidenceRefs.length||!validFullReadingUnderstanding(understanding,ids,admission)||!earlierSegmentEvidence(r,batch,new Set(ignoredEvidenceRefs)))return {understanding:raw,schemaValid:false};
   return {understanding,schemaValid:true,fullReadingValidation:{rule:summaryEvidenceRule,ignoredEvidenceRefs}};
  }
  function validationBinding(r,batch){return {readingId:r.readingId,scopeHash:r.scopeHash,planHash:r.planHash,batchId:batch.batchId,inputHash:batch.inputHash,requestHash:batch.requestHash,receiptHash:batch.receiptHash,providerRequestId:batch.providerRequestId};}
@@ -316,7 +321,8 @@ export function createBiliFullReading({directory,acquireMedia,now=Date.now,stora
   get({scope,readingId}){return dto(owned(readingId,scope));},
   getForAccount(args){return dto(account(args));},
   retryForAccount,
-  confirmForAccount(args){const r=account(args);ensure(args.confirmed===true&&args.planHash===r.planHash,'BILI_FULL_PLAN_CONFIRMATION_REQUIRED');ensure(r.phase!=='cancelled'&&Object.keys(r.assets).length>0,'BILI_FULL_ORIGINAL_UNAVAILABLE');r.confirmed=true;r.confirmedAt??=now();r.phase='reading';r.modelReason=null;save(r);return dto(r);},
+  confirmForAccount(args){const r=account(args);ensure(args.confirmed===true&&args.planHash===r.planHash,'BILI_FULL_PLAN_CONFIRMATION_REQUIRED');ensure(r.phase!=='cancelled'&&Object.keys(r.assets).length>0,'BILI_FULL_ORIGINAL_UNAVAILABLE');if(r.confirmed&&r.batches.at(-1)?.processed===false&&r.batches.at(-1).status==='completed')return dto(r);
+   r.confirmed=true;r.confirmedAt??=now();r.phase='reading';r.modelReason=null;save(r);return dto(r);},
   async read({scope,readingId,shrink=false,signal,check}){
    await guard(signal,check);let r=owned(readingId,scope);ensure(r.confirmed,'BILI_FULL_PLAN_CONFIRMATION_REQUIRED');ensure(r.phase!=='cancelled','BILI_VISION_STOPPED');ensure(r.phase!=='completed','BILI_FULL_ALREADY_COMPLETED');ensure(!r.batches.some(b=>['submitted','unknown'].includes(b.status)),'BILI_VISION_UNCERTAIN');ensure(!r.batches.some(unresolved),'BILI_FULL_MATERIAL_NOT_COMPLETED');
    ensure(!r.batches.some(b=>b.aggregationAccepted===false),'BILI_FULL_SUMMARY_NO_PROGRESS');upgradeSummary(r);
@@ -327,12 +333,18 @@ export function createBiliFullReading({directory,acquireMedia,now=Date.now,stora
     for(;;){r=owned(readingId,scope);await guard(signal,check);const ready=b.unitIds.filter(id=>r.sheets.some(s=>s.id===id)).every(id=>r.assets[id]);if(ready)break;if(job.error)throw job.error;ensure(!job.done,'BILI_FULL_FRAMES_MISSING');await waitJob(job,signal);}
     b=buildBatch(r,{shrink});
    }
-   r=owned(readingId,scope);r.lastBatch=b;r.phase='reading';r.modelReason=null;save(r);return {...copy(b),readingId,readingMode:'full-v1',coverage:fullReadingCoverage(r)};
+   r=owned(readingId,scope);r.lastBatch=b;
+   // Fetching a replacement does not spend the approval. Keep the failed
+   // receipt recoverable until the replacement has actually been claimed.
+   if(r.batches.at(-1)?.retryApproval?.replacement!==b.batchId){r.phase='reading';r.modelReason=null;}
+   save(r);return {...copy(b),readingId,readingMode:'full-v1',coverage:fullReadingCoverage(r)};
   },
   verifyMaterial({scope,readingId,batchId,material,visualMaterialRefs}){const r=owned(readingId,scope),b=r.lastBatch;ensure(b?.batchId===batchId&&b.inputHash===batchInput(b)&&fullReadingHash(material)===fullReadingHash(b.material)&&fullReadingHash(visualMaterialRefs)===fullReadingHash(b.visualMaterialRefs),'SOCIAL_UNOBSERVED_MATERIAL');return {inputHash:b.inputHash,stepKind:b.stepKind,finalSummary:b.finalSummary};},
   verifyRecoveryMaterial({scope,readingId,batchId,material,visualMaterialRefs}){const r=owned(readingId,scope),entry=r.batches.find(b=>b.batchId===batchId);ensure(entry?.requestHash,'SOCIAL_UNOBSERVED_MATERIAL');const request=disk.get('request',entry.requestHash),b=request.batch;ensure(request.readingId===readingId&&b?.batchId===batchId&&b.inputHash===entry.inputHash&&b.inputHash===batchInput(b)&&fullReadingHash(material)===fullReadingHash(b.material)&&fullReadingHash(visualMaterialRefs)===fullReadingHash(b.visualMaterialRefs),'SOCIAL_UNOBSERVED_MATERIAL');return {inputHash:b.inputHash,stepKind:b.stepKind,finalSummary:b.finalSummary,...(entry.retryApproval?{approvedRetry:entry.retryApproval}:{})};},
   resolve({scope,readingId,visualMaterialRefs}){const r=owned(readingId,scope);ensure(Array.isArray(visualMaterialRefs)&&visualMaterialRefs.length<=8,'BILI_VISION_REFERENCE_INVALID');return visualMaterialRefs.map(ref=>{const id=Object.keys(r.assets).find(id=>r.assets[id].ref===ref),a=r.assets[id],sheet=r.sheets.find(s=>s.id===id);ensure(a&&sheet,'BILI_VISION_REFERENCE_DENIED');const p=join(images,a.sha256+'.png');ensure(existsSync(p)&&lstatSync(p).isFile()&&!lstatSync(p).isSymbolicLink(),'BILI_VISION_CACHE_MISSING');const bytes=readFileSync(p);ensure(fullReadingHash(bytes)===a.sha256,'BILI_VISION_CACHE_MISMATCH');return {ref,mimeType:'image/png',bytes,sha256:a.sha256,from:sheet.from,to:sheet.to};});},
-  claim({scope,readingId,batchId,inputHash}){const r=owned(readingId,scope),prior=r.batches.find(b=>b.batchId===batchId);if(prior?.status==='not-sent'){ensure(r.confirmed&&r.phase!=='cancelled'&&prior.inputHash===inputHash&&r.lastBatch?.inputHash===inputHash&&!prior.receiptHash,'BILI_FULL_BATCH_MISMATCH');prior.status='submitted';prior.submittedAt=now();save(r);return {claimed:true};}if(prior)return {claimed:false,status:prior.status};ensure(r.confirmed&&r.phase!=='cancelled'&&r.lastBatch?.batchId===batchId&&r.lastBatch.inputHash===inputHash,'BILI_FULL_BATCH_MISMATCH');ensure(!r.lastBatch.visualMaterialRefs.some(x=>x.startsWith('pending:')),'BILI_FULL_FRAMES_MISSING');const requestHash=disk.put('request',{readingId,batch:copy(r.lastBatch)}),{material,...entry}=copy(r.lastBatch);r.batches.push({...entry,requestHash,status:'submitted',submittedAt:now()});save(r);return {claimed:true};},
+  claim({scope,readingId,batchId,inputHash}){const r=owned(readingId,scope),prior=r.batches.find(b=>b.batchId===batchId);if(prior?.status==='not-sent'){ensure(r.confirmed&&r.phase!=='cancelled'&&prior.inputHash===inputHash&&r.lastBatch?.inputHash===inputHash&&!prior.receiptHash,'BILI_FULL_BATCH_MISMATCH');prior.status='submitted';prior.submittedAt=now();save(r);return {claimed:true};}if(prior)return {claimed:false,status:prior.status};ensure(r.confirmed&&r.phase!=='cancelled'&&r.lastBatch?.batchId===batchId&&r.lastBatch.inputHash===inputHash,'BILI_FULL_BATCH_MISMATCH');ensure(!r.lastBatch.visualMaterialRefs.some(x=>x.startsWith('pending:')),'BILI_FULL_FRAMES_MISSING');const requestHash=disk.put('request',{readingId,batch:copy(r.lastBatch)}),{material,...entry}=copy(r.lastBatch);
+   if(r.batches.at(-1)?.retryApproval?.replacement===batchId){r.phase='reading';r.modelReason=null;}
+   r.batches.push({...entry,requestHash,status:'submitted',submittedAt:now()});save(r);return {claimed:true};},
   releaseUnsent({scope,readingId,batchId,inputHash}){const r=owned(readingId,scope),batch=r.batches.find(b=>b.batchId===batchId);ensure(batch?.status==='submitted'&&batch.inputHash===inputHash&&!batch.receiptHash&&!batch.providerRequestId,'BILI_FULL_BATCH_MISMATCH');batch.notSentAttempts=[...(batch.notSentAttempts??[]),{submittedAt:batch.submittedAt,releasedAt:now(),requestHash:batch.requestHash}];batch.status='not-sent';if(!['cancelled','completed'].includes(r.phase)){r.phase='paused';r.modelReason='SOCIAL_MODEL_NOT_SUBMITTED';}save(r);return dto(r);},
   finish:args=>finishBatch(args),
   reconcile:args=>finishBatch({...args,status:'completed'},{reconcile:true}),

@@ -203,3 +203,38 @@ test('F2 a failed second batch can be retried and summarized without discarding 
  const paid=f.store().load(readingId).batches[1];
  assert.equal(f.store().get('receipt',paid.receiptHash).result.text,bad);
 });
+
+for(const scenario of ['empty observation','empty summary','empty notes','duplicate','missing','one real citation'])
+ test('F2 admission of a two-item batch: '+scenario,async t=>{
+  const f=await fixture(t,{duration:12}),batch=await f.next(),value=valueFor(batch),first=value.evidenceRefs[0];
+  assert.equal(batch.material.items.length,2);
+  if(scenario==='empty observation')Object.assign(value,{summary:'',notes:'   ',evidenceRefs:[first,first]});
+  if(scenario==='empty summary')value.summary='  ';
+  if(scenario==='empty notes')value.notes='\t';
+  if(scenario==='duplicate')value.evidenceRefs=[first,first];
+  if(scenario==='missing')value.evidenceRefs=[];
+  if(scenario==='one real citation')value.evidenceRefs=[first];
+  const text=JSON.stringify(value),state=f.finish(batch,text),accepted=scenario==='one real citation';
+  assert.equal(state.calls[0].processed,accepted);
+  assert.equal(state.progress.completed,accepted?2:0);
+  const disk=f.store(),entry=disk.load(readingId).batches[0];
+  assert.equal(disk.get('receipt',entry.receiptHash).result.text,text);
+  await f.restart();
+  assert.equal(f.service.get({scope,readingId}).progress.completed,accepted?2:0);
+  if(!accepted)await assert.rejects(f.service.read({scope,readingId}),{code:'BILI_FULL_MATERIAL_NOT_COMPLETED'});
+ });
+
+test('F2 historical processed receipts keep their original coverage and never become retryable',async t=>{
+ const f=await fixture(t,{duration:12}),b=await f.next();
+ f.finish(b,JSON.stringify(valueFor(b)));
+ const disk=f.store(),r=disk.load(readingId),entry=r.batches[0],receipt=disk.get('receipt',entry.receiptHash);
+ const first=b.material.items[0].id;
+ receipt.result.text=JSON.stringify({...valueFor(b),summary:'',notes:' ',evidenceRefs:[first,first]});
+ entry.receiptHash=disk.put('receipt',receipt);disk.save(r);
+ await f.restart();
+ const query={scope,readingId,batchId:b.batchId,inputHash:b.inputHash,providerRequestId:entry.providerRequestId,result:receipt.result};
+ assert.equal(f.service.inspectReceipt(query).schemaValid,true);
+ assert.equal(f.service.reconcile(query).progress.completed,2);
+ assert.equal(f.service.get({scope,readingId}).calls[0].processed,true);
+ assert.equal(disk.load(readingId).batches[0].receiptHash,entry.receiptHash);
+});

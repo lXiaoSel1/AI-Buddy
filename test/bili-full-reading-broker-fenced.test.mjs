@@ -76,7 +76,7 @@ async function fixture(t,{summaryWithEarlierEvidence=false,badEvidence=false,ext
   await manage('continue',{confirmed:true,planHash:plan.planHash});
   const next=await broker.handlers['social.context.read']({identity,payload:{purpose:'bilibili-activity',characterId:'character',modelConnectionRef:'model'},context:{authority:{kind:'app',action:'reading.continue'}},check:async()=>{}});
   const nextCall=async(method,p)=>{const payload={...p,contextToken:next.contextToken},context=await broker.contextProvider({identity,method,payload});return broker.handlers[method]({identity,context,payload,check:async()=>{}});};
-  const nextLease=await nextCall('activity.lease',{activityId:'continue:'+readingId});
+  const nextLease=await nextCall('activity.lease',{activityId:'continue:'+readingId+':'+(state.attempt=(state.attempt??0)+1)});
   try{return await nextCall('connections.request',{...nextLease,operation:'video.fullReading.read',parameters:{readingId}});}
   finally{await nextCall('activity.finish',{...nextLease,status:'completed'});}
  };
@@ -346,6 +346,11 @@ test('F2 authorizes just one new batch for a known rejected payment via explicit
  const retry=await f.continueReading();
  assert.notEqual(retry.batchId,f.entry.batchId);
  assert.deepEqual(retry.material,f.batch.material);
+ // Merely fetching an approved replacement is not a paid submission.
+ await f.restart();
+ const waiting=await f.get();
+ assert.deepEqual(waiting.approvedRetry,retryBatch);
+ assert.equal((await f.continueReading()).batchId,retry.batchId);
  assert.deepEqual(f.immutable(),f.original);
  assert.equal(f.state.calls,1,'approval alone must not submit a model');
 });

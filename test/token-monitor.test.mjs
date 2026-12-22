@@ -57,6 +57,19 @@ async function agFixture(t){
  return {home,dir,file,write,start,snapshot:()=>latest};
 }
 const agQuery=m=>m.action('statistics',{tool:'antigravity',preset:'all',timeZone:'UTC'});
+test('Antigravity renamed copies share response identity but local fallback IDs stay session scoped',async t=>{
+ const f=await agFixture(t);
+ f.write(db=>{agInsert(db,0);agInsert(db,1,{response:''});});
+ const cli=join(f.home,'.gemini','antigravity-cli','conversations');
+ await mkdir(cli,{recursive:true});
+ await copyFile(f.file,join(cli,agFile.replace('1.db','2.db')));
+ const monitor=await f.start();
+ assert.equal((await agQuery(monitor)).totals.requests,3);
+ assert.equal(f.snapshot().totals.antigravity.total,291);
+ await monitor.close();
+ const restarted=await f.start();
+ assert.equal((await agQuery(restarted)).totals.total,291);
+});
 test('Antigravity counts each response once, skips private material and preserves absent fields and true zero',async t=>{
  const f=await agFixture(t);
  f.write(db=>{

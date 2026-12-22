@@ -356,8 +356,12 @@ for(const slowFlush of [false,true])test('R6 Q3 native prepare submits before SQ
  const f=await fixture(t);
  f.codex.setEnabled(true);
  await f.codex.start();
- // Wait for initial process ownership writes before applying the external write lock.
- await f.native.list();
+ // A hydrated native list can return a projection while registration is
+ // still writing. Await that registration before taking the external lock.
+ const owned=await f.codex.ownedProcesses.ownedRecord(f.codex.child);
+ assert.ok(owned?.key);
+ assert.equal(owned.key,f.codex.ownerProcessKey);
+ assert.ok((await f.native.list()).some(row=>row.key===owned.key));
  const lock=new DatabaseSync(f.file);
  lock.exec('BEGIN IMMEDIATE');
  const requestId='fixture-prepare-locked',scope={characterId:'character',lifeId:'life',personaId:'persona',conversationId:'conversation'};

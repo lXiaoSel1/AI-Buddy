@@ -48,12 +48,18 @@ export class GenericTokenLedger {
  constructor(repository=null){this.repository=repository;this.records=repository?repository.map("generic"):new Map();this.pending=[];this.revision=0;this.startedAt=Date.now();this.groups=repository?{keys:()=>repository.groups(['generic']),get(key){return {values:function*(){for(const[,v]of repository.entries('generic',{group:key,ordered:true}))yield v;}};}}:new Map();this.dirtyGroups=new Set();this.snapshotDirty=new Set();this.snapshotPartitions=new Map();this.snapshotBuilds=0;this.snapshotCheckpoints=new Map();}
  ingest(event,persist=true){
   if(!event.timestamp)return false;
-  const key=event.tool+':'+event.sessionId+':'+event.requestId,old=this.records.get(key),value={...event,key,workBase:old?.workBase??(event.workEligible===false?(event.usage.total||0):0)};
+  // Antigravity copies may be renamed across applications. Missing IDs are
+  // already scoped to the database, index and time by antigravityRecords.
+  const scope=event.tool==='antigravity'?'response':event.sessionId;
+  const key=event.tool+':'+scope+':'+event.requestId,old=this.records.get(key);
+  // Keep any corrections under the first session so a renamed copy cannot
+  // leave a second version of the row in the in-memory session index.
+  const value={...event,key,sessionId:old?.sessionId??event.sessionId,workBase:old?.workBase??(event.workEligible===false?(event.usage.total||0):0)};
   if(old){if(JSON.stringify(old.usage)===JSON.stringify(value.usage)&&old.status===value.status&&old.model===value.model&&old.reportedProvider===value.reportedProvider&&JSON.stringify(old.connectionIdentity)===JSON.stringify(value.connectionIdentity))return false;
    // Streaming corrections update the same request; totals never regress silently.
    if(event.tool!=='dsh'||event.usageAuthority!=='replace')for(const k of Object.keys(emptyUsage()))if(old.usage[k]!==null&&(value.usage[k]===null||value.usage[k]<old.usage[k]))value.usage[k]=old.usage[k];
   }
-  this.records.set(key,value);const group=event.tool+':'+event.sessionId;if(!this.repository){if(!this.groups.has(group))this.groups.set(group,new Map());this.groups.get(group).set(key,value);}this.dirtyGroups.add(group);this.snapshotDirty.add(group);this.revision++;if(persist&&!this.repository)this.pending.push(value);return true;
+  this.records.set(key,value);const group=event.tool+':'+value.sessionId;if(!this.repository){if(!this.groups.has(group))this.groups.set(group,new Map());this.groups.get(group).set(key,value);}this.dirtyGroups.add(group);this.snapshotDirty.add(group);this.revision++;if(persist&&!this.repository)this.pending.push(value);return true;
  }
  snapshot(sources,now=Date.now(),legacySessions=new Set(),workUsage=null){
   if(this.repository)return this.partitionedSnapshot(sources,now,legacySessions,workUsage);
