@@ -17,7 +17,7 @@
 **AI 酱本体**（本仓库） · [B站陪伴插件](https://github.com/lXiaoSel1/AI-Buddy-Bilibili) · [QQ连接插件](https://github.com/lXiaoSel1/AI-Buddy-QQ) · [一起玩牌插件](https://github.com/lXiaoSel1/AI-Buddy-Card-Games) · [语音插件](https://github.com/lXiaoSel1/AI-Buddy-Voice)
 
 <!-- ai-buddy-source-version: 2.1.1 -->
-**当前版本：[v2.1.0](https://github.com/lXiaoSel1/ai-buddy/releases/tag/v2.1.0)** · 这一版的变化：
+**当前版本：[v2.1.1](https://github.com/lXiaoSel1/ai-buddy/releases/tag/v2.1.1)** · 这一版的变化：
 
 - **Galgame 换了新舞台**：私聊和群聊都改成大舞台，立绘站在场景里，对话框贴在下方，回复按句显示。11 位角色每位有 22 种表情，跟着台词切换。喜欢旧样式的可以在设置里换回「经典框」。聊天记录分页读取，角色卡、会话和聊天记录改存在本机 SQLite 里。
 - **本体自带[云配音](#云配音)**：左侧栏「陪伴 › 云配音」直接配置 MiniMax 账号和每位角色的声音，不用装本地语音插件，也不占显卡；语音识别单独准备，已经装好的本地语音插件照常能用。
@@ -33,7 +33,7 @@
 
 **本体 2.1.0。** 扩展中心目前提供 B站陪伴 2.0.18、QQ连接 2.0.10、一起玩牌 1.1.5，以及 Breeze 语音和 GPT-SoVITS 语音 1.0.3。
 
-[下载 Windows x64 安装器 2.1.0](https://github.com/lXiaoSel1/AI-Buddy/releases/download/v2.1.0/AI-Buddy-Setup-2.1.0-win-x64.exe) → 选择 30fps / 60fps 和角色 → 自动下载、校验、安装。补装角色、修复和升级也用这个安装器。
+[下载 Windows x64 安装器 2.1.1](https://github.com/lXiaoSel1/AI-Buddy/releases/download/v2.1.1/AI-Buddy-Setup-2.1.1-win-x64.exe) → 选择 30fps / 60fps 和角色 → 自动下载、校验、安装。补装角色、修复和升级也用这个安装器。
 
 安装器约 50 MiB；全角色资源下载量约为 30fps **1.53 GiB**、60fps **1.95 GiB**，只选部分角色会更小。第一次打开怎么用，见下文[快速上手](#快速上手)。
 
@@ -64,7 +64,7 @@ AI 酱（AI Buddy）是一个 Windows 桌面应用。它只读本机 AI 工具�
 
 第一次使用照下面 5 步走就行。图里的橙色编号就是要点的位置。每一步更细的说明（导入旧存档、换模型、装插件后怎么连接账号）见 [快速上手图文教程](docs/QUICKSTART.md)。
 
-**1. 运行安装器。** 双击 `AI-Buddy-Setup-2.1.0-win-x64.exe`：① 确认安装位置 → ② 选 30fps 或 60fps 和初始角色 → ③ 勾选要装的角色（以后可以补装）→ ④ 点 **安装 / 补装 / 修复**。安装器会显示所选下载量和需要的磁盘空间，下载完逐个核对后再安装。
+**1. 运行安装器。** 双击 `AI-Buddy-Setup-2.1.1-win-x64.exe`：① 确认安装位置 → ② 选 30fps 或 60fps 和初始角色 → ③ 勾选要装的角色（以后可以补装）→ ④ 点 **安装 / 补装 / 修复**。安装器会显示所选下载量和需要的磁盘空间，下载完逐个核对后再安装。
 
 <img src="docs/images/step-1-installer.webp" width="420" alt="安装器：安装位置、动画版本与初始角色、角色资源和「安装 / 补装 / 修复」按钮">
 
@@ -269,12 +269,12 @@ AI 酱运行期间，新监控到的工作 Token（AI 酱自己发起的聊天�
 
 ### 在线安装器（推荐）
 
-1. 到 [v2.1.0 发布页](https://github.com/lXiaoSel1/ai-buddy/releases/tag/v2.1.0) 下载 `AI-Buddy-Setup-2.1.0-win-x64.exe`（约 50 MiB）。
+1. 到 [v2.1.1 发布页](https://github.com/lXiaoSel1/ai-buddy/releases/tag/v2.1.1) 下载 `AI-Buddy-Setup-2.1.1-win-x64.exe`（约 50 MiB）。
 2. 选择安装位置（默认 `%LOCALAPPDATA%\Programs\AI Buddy`）、30fps 或 60fps、要装的角色和初始角色。首次安装默认选 30fps 和全部角色，初始角色为 DeepSeek。
-3. 点 **安装 / 补装 / 修复**。安装器从固定的 v2.1.0 Release 下载资源，逐包、逐文件核对 SHA-256；全角色下载量约为 30fps 1.53 GiB、60fps 1.95 GiB。下载中断时，重新运行同一个安装器、选相同位置就能接着下。
+3. 点 **安装 / 补装 / 修复**。安装器从固定的 v2.1.1 Release 下载资源，逐包、逐文件核对 SHA-256；全角色下载量约为 30fps 1.53 GiB、60fps 1.95 GiB。下载中断时，重新运行同一个安装器、选相同位置就能接着下。
 4. 默认会创建桌面和开始菜单入口。装完后安装器会启动 AI 酱检查一次；取消勾选「验证后保持 AI Buddy 运行」的话，检查完会把它关掉。安装器不会开启联网聊天、自动 CG、开机启动或后台自动更新，也不会安装任何插件。
 
-**离线安装**：从 [v2.1.0 发布页](https://github.com/lXiaoSel1/ai-buddy/releases/tag/v2.1.0) 把 `install-manifest-2.1.0.json` 和需要的资源 ZIP 下载到同一个文件夹，在安装器的「离线资源目录」里选这个文件夹，同样会逐个校验。
+**离线安装**：从 [v2.1.1 发布页](https://github.com/lXiaoSel1/ai-buddy/releases/tag/v2.1.1) 把 `install-manifest-2.1.1.json` 和需要的资源 ZIP 下载到同一个文件夹，在安装器的「离线资源目录」里选这个文件夹，同样会逐个校验。
 
 **免安装版和本地安装**：发布页的「下载」一节还有免安装版（30fps 和 60fps 各一份，分卷上传）。按那里的说明合并、解压后，运行文件夹里的 `AI Buddy.exe` 就能用。2.0.13 起，这个文件夹里多了 **安装或更新 AI 酱.cmd**：双击它，可以把这份免安装版装到你选的位置，或者升级已有的安装，全程不联网。安装前会逐个核对文件，有缺失或损坏就停下，不会转去联网下载。它只复制程序文件，不会带上这个文件夹里的个人存档。
 
@@ -282,7 +282,7 @@ AI 酱运行期间，新监控到的工作 Token（AI 酱自己发起的聊天�
 
 几点注意：
 
-- 安装器和程序都没有商业代码签名，Windows 可能提示“未知发布者”，可以先用同一下载页的 `SHA256SUMS-2.1.0.txt` 核对文件。
+- 安装器和程序都没有商业代码签名，Windows 可能提示“未知发布者”，可以先用同一下载页的 `SHA256SUMS-2.1.1.txt` 核对文件。
 - 首次启动会自动查找当前用户的常见日志目录。没装任何 AI 工具也能用，陪伴功能可以离线运行。
 - GitHub 自动生成的 **Source code** 是源码包，不能直接运行。
 - 本仓库和正式发行包已公开。发行包不包含开发者存档、连接密钥或本机日志。

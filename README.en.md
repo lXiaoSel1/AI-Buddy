@@ -17,7 +17,7 @@
 **AI Buddy app** (this repository) · [Bilibili Companion plugin](https://github.com/lXiaoSel1/AI-Buddy-Bilibili) · [QQ Connect plugin](https://github.com/lXiaoSel1/AI-Buddy-QQ) · [Card Games plugin](https://github.com/lXiaoSel1/AI-Buddy-Card-Games) · [Voice plugins](https://github.com/lXiaoSel1/AI-Buddy-Voice)
 
 <!-- ai-buddy-source-version: 2.1.1 -->
-**Current release: [v2.1.0](https://github.com/lXiaoSel1/ai-buddy/releases/tag/v2.1.0)** · What changed in this version:
+**Current release: [v2.1.1](https://github.com/lXiaoSel1/ai-buddy/releases/tag/v2.1.1)** · What changed in this version:
 
 - **A new Galgame stage**: private and group chats use a large stage, with the portrait standing in the scene, the dialogue box along the bottom, and replies shown sentence by sentence. Each of the 11 characters has 22 expressions that change with her lines. If you prefer the old look, switch back to "Classic" in settings. Chat history loads page by page, and character cards, conversations and chat history are now stored in local SQLite.
 - **[Cloud voice](#cloud-voice) built into the app**: set up the MiniMax account and each character's voice under "Companion › Cloud voice" in the sidebar, with no local voice plugin and no GPU; speech recognition is prepared separately, and installed local voice plugins keep working.
@@ -33,7 +33,7 @@ For earlier versions see [Release history](#release-history) at the end; the ful
 
 **Application version 2.1.0.** Extensions currently offers Bilibili Companion 2.0.18, QQ Connect 2.0.10, Card Games 1.1.5, and the Breeze and GPT-SoVITS voice plugins 1.0.3.
 
-[Download the Windows x64 installer 2.1.0](https://github.com/lXiaoSel1/AI-Buddy/releases/download/v2.1.0/AI-Buddy-Setup-2.1.0-win-x64.exe) → choose 30fps / 60fps and characters → it downloads, verifies and installs. The same installer adds characters, repairs files and upgrades.
+[Download the Windows x64 installer 2.1.1](https://github.com/lXiaoSel1/AI-Buddy/releases/download/v2.1.1/AI-Buddy-Setup-2.1.1-win-x64.exe) → choose 30fps / 60fps and characters → it downloads, verifies and installs. The same installer adds characters, repairs files and upgrades.
 
 The installer is about 50 MiB. Every character takes about **1.53 GiB** to download at 30fps or **1.95 GiB** at 60fps; fewer characters download less. For what to do after the first launch, see the [Quick start](#quick-start) below.
 
@@ -64,7 +64,7 @@ AI Buddy (AI 酱) is a Windows desktop app. It only reads your local AI-tool log
 
 Five steps get you from the installer to your first chat. The orange numbers in the pictures mark where to click. The [illustrated quick start](docs/QUICKSTART.en.md) covers each step in more detail, including importing an old save, choosing a model and connecting plugin accounts. Steps 2–5 show the Chinese interface; switch the language under **Settings** in the sidebar, and the buttons sit in the same places.
 
-**1. Run the installer.** Open `AI-Buddy-Setup-2.1.0-win-x64.exe`: ① check the installation folder → ② choose 30fps or 60fps and the initial character → ③ tick the characters to install (more can be added later) → ④ click **Install / Add / Repair**. The installer shows the selected download size and the disk space needed, and verifies every file before installing it.
+**1. Run the installer.** Open `AI-Buddy-Setup-2.1.1-win-x64.exe`: ① check the installation folder → ② choose 30fps or 60fps and the initial character → ③ tick the characters to install (more can be added later) → ④ click **Install / Add / Repair**. The installer shows the selected download size and the disk space needed, and verifies every file before installing it.
 
 <img src="docs/images/en-step-1-installer.webp" width="420" alt="Installer: installation folder, animation edition and initial character, character resources and the Install / Add / Repair button">
 
@@ -269,12 +269,12 @@ Requires Windows 10/11 x64. The installer bundles its runtime; Node.js, Python, 
 
 ### Online installer (recommended)
 
-1. Download `AI-Buddy-Setup-2.1.0-win-x64.exe` (about 50 MiB) from the [v2.1.0 release](https://github.com/lXiaoSel1/ai-buddy/releases/tag/v2.1.0).
+1. Download `AI-Buddy-Setup-2.1.1-win-x64.exe` (about 50 MiB) from the [v2.1.1 release](https://github.com/lXiaoSel1/ai-buddy/releases/tag/v2.1.1).
 2. Choose the installation folder (default `%LOCALAPPDATA%\Programs\AI Buddy`), 30fps or 60fps, the characters to install and the initial character. The first-run defaults are 30fps, every character and DeepSeek.
-3. Click **Install / Add / Repair**. The installer downloads from the pinned v2.1.0 release and checks SHA-256 for every package and file; every character takes about 1.53 GiB at 30fps or 1.95 GiB at 60fps. If a download is interrupted, run the same installer again with the same folder to resume.
+3. Click **Install / Add / Repair**. The installer downloads from the pinned v2.1.1 release and checks SHA-256 for every package and file; every character takes about 1.53 GiB at 30fps or 1.95 GiB at 60fps. If a download is interrupted, run the same installer again with the same folder to resume.
 4. Desktop and Start menu shortcuts are created by default. After installing, the installer starts AI Buddy once to check it; untick "Keep AI Buddy running after verification" and it closes AI Buddy after the check. The installer does not turn on online chat, automatic CG, startup registration or background updates, and it installs no plugins.
 
-**Offline install**: download `install-manifest-2.1.0.json` and the resource ZIPs you need from the [v2.1.0 release](https://github.com/lXiaoSel1/ai-buddy/releases/tag/v2.1.0) into one folder, then select it as the "Offline resource folder" in the installer. Every file is still verified.
+**Offline install**: download `install-manifest-2.1.1.json` and the resource ZIPs you need from the [v2.1.1 release](https://github.com/lXiaoSel1/ai-buddy/releases/tag/v2.1.1) into one folder, then select it as the "Offline resource folder" in the installer. Every file is still verified.
 
 **Portable package and local install**: the Downloads section of the release page also has a portable package (one for 30fps and one for 60fps, uploaded in parts). Combine and extract it as described there, then run `AI Buddy.exe` in the folder. From 2.0.13 the folder also contains **安装或更新 AI 酱.cmd** (install or update AI Buddy): open it to install this package to a folder you choose, or to upgrade an existing installation, without a network connection. Every file is checked first; if something is missing or damaged it stops and does not fall back to downloading. It copies program files only, never the personal data in that folder.
 
@@ -282,7 +282,7 @@ Requires Windows 10/11 x64. The installer bundles its runtime; Node.js, Python, 
 
 Notes:
 
-- Neither the installer nor the app is commercially code-signed, so Windows may report an unknown publisher. Check the files against `SHA256SUMS-2.1.0.txt` on the same page first if you like.
+- Neither the installer nor the app is commercially code-signed, so Windows may report an unknown publisher. Check the files against `SHA256SUMS-2.1.1.txt` on the same page first if you like.
 - On first launch it looks for common log folders under the current user. No AI tools installed? The companion features still work offline.
 - The automatic GitHub **Source code** archives are source-only and do not run.
 - This repository and official releases are public. Release packages exclude the developer's saves, connection secrets and local logs.
