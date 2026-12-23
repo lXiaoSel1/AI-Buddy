@@ -43,8 +43,16 @@ let tlsServer,proxy,alternateProxy,loopbackServer;
 try{
   const publicProof=process.env.AUDIT214_PUBLIC_PROOF&&process.env.AUDIT214_PUBLIC_INSTALLER?JSON.parse(await readFile(process.env.AUDIT214_PUBLIC_PROOF,'utf8')):null;
   const installer=publicProof?await readFile(process.env.AUDIT214_PUBLIC_INSTALLER):null;
-  const communityEnvelope=process.env.AUDIT214_COMMUNITY_CACHE?JSON.parse(await readFile(process.env.AUDIT214_COMMUNITY_CACHE,'utf8')).sources.official.envelope:null;
-  if(publicProof)assert.equal(createHash('sha256').update(installer).digest('hex'),publicProof.release.installerSha256);
+  const communityInput=process.env.AUDIT214_COMMUNITY_CACHE?JSON.parse(await readFile(process.env.AUDIT214_COMMUNITY_CACHE,'utf8')):null;
+  const communityEnvelope=communityInput?.sources?.official?.envelope??communityInput;
+  let installerRoute;
+  if(publicProof){
+    assert.equal(createHash('sha256').update(installer).digest('hex'),publicProof.release.installerSha256);
+    const version=publicProof.release.version;
+    assert.match(version,/^\d+\.\d+\.\d+$/);
+    installerRoute='/lXiaoSel1/AI-Buddy/releases/download/v'+version+'/AI-Buddy-Setup-'+version+'-win-x64.exe';
+    assert.equal(publicProof.release.installerUrl,'https://github.com'+installerRoute);
+  }
   result.publicFixture={...(publicProof?{version:publicProof.release.version,installerBytes:installer.length,installerSha256:publicProof.release.installerSha256}:{}),...(communityEnvelope?{communityGeneratedAt:communityEnvelope.payload.generatedAt}:{})};
   const file=Buffer.from('Synthetic NapCat component. No runtime is executed.'),filename=Buffer.from('fixture.txt'),local=Buffer.alloc(30),central=Buffer.alloc(46),end=Buffer.alloc(22);
   local.writeUInt32LE(0x04034b50);local.writeUInt32LE(crc32(file),14);local.writeUInt32LE(file.length,18);local.writeUInt32LE(file.length,22);local.writeUInt16LE(filename.length,26);
@@ -59,7 +67,7 @@ try{
     if(req.headers.host==='api.github.com'&&req.url==='/repos/lXiaoSel1/AI-Buddy/releases/latest'){res.writeHead(403,{'x-ratelimit-remaining':'0'});return res.end('{}');}
     if(req.url==='/lXiaoSel1/AI-Buddy/releases/latest/download/app-release-proof.json'){res.writeHead(302,{location:'https://release-assets.githubusercontent.com/audit214-proof.json'});return res.end();}
     if(req.url==='/audit214-proof.json'){res.writeHead(200,{'content-type':'application/json'});return res.end(JSON.stringify(publicProof));}
-    if(req.url==='/lXiaoSel1/AI-Buddy/releases/download/v2.0.13/AI-Buddy-Setup-2.0.13-win-x64.exe'){res.writeHead(302,{location:'https://release-assets.githubusercontent.com/audit214-installer.exe'});return res.end();}
+    if(publicProof&&req.headers.host==='github.com'&&req.url===installerRoute){res.writeHead(302,{location:'https://release-assets.githubusercontent.com/audit214-installer.exe'});return res.end();}
     if(req.url==='/audit214-installer.exe'){res.writeHead(200,{'content-length':installer.length});return res.end(installer);}
     if(req.url==='/lXiaoSel1/AI-Buddy-Extensions/main/community/catalog-v1.json'){res.writeHead(200,{'content-type':'application/json'});return res.end(JSON.stringify(communityEnvelope));}
     if(req.url==='/api-models/v1/models'){res.writeHead(302,{location:'/api-models/final'});return res.end();}
@@ -227,7 +235,7 @@ try{
   await check('consumer old bootstrap release client verifies public proof and downloads the pinned installer',async()=>{
     if(!publicProof)return {skip:'Set AUDIT214_PUBLIC_PROOF and AUDIT214_PUBLIC_INSTALLER to a preserved public signed release fixture for this optional check.'};
     const before=nativeCalls.length,client=createAppReleaseClient({fetch:service.fetch,planDownload:service.planDownload}),release=await client.check('2.0.12',{signal:timeout()});
-    assert.equal(release.installerSha256,publicProof.release.installerSha256);const path=await client.download(release,join(run,'bootstrap-cache'),{signal:timeout()});assert.equal(createHash('sha256').update(await readFile(path)).digest('hex'),publicProof.release.installerSha256);assert.equal(nativeCalls.length,before+1);
+    assert.equal(release.version,publicProof.release.version);assert.equal(release.installerSha256,publicProof.release.installerSha256);const path=await client.download(release,join(run,'bootstrap-cache'),{signal:timeout()});assert.equal(createHash('sha256').update(await readFile(path)).digest('hex'),publicProof.release.installerSha256);assert.equal(nativeCalls.length,before+1);
   },'Session discovery; Node manual proof and installer');
   await check('consumer NapCat component ensure follows 302 and verifies/extracts a pinned ZIP',async()=>{
     const before=nativeCalls.length,descriptor={version:'4.18.41',bytes:qqZip.length,expandedBytes:file.length,sha256:createHash('sha256').update(qqZip).digest('hex'),url:'https://github.com/qq-component.zip',files:[{path:'fixture.txt',bytes:file.length,sha256:createHash('sha256').update(file).digest('hex')}]};

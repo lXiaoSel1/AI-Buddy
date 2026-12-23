@@ -10,6 +10,9 @@ export function defaultTokenSources({home,env=process.env,dataRoot}){
  const codex=env.CODEX_HOME||join(home,'.codex'),claude=env.CLAUDE_CONFIG_DIR||join(home,'.claude');
  add('codex',join(codex,'sessions'));add('codex',join(codex,'archived_sessions'));add('claude',join(claude,'projects'));
  add('gemini',join(env.GEMINI_CLI_HOME||home,'.gemini','tmp'));
+ for(const [dir,name] of [['antigravity','Antigravity'],['antigravity-ide','Antigravity IDE'],['antigravity-cli','Antigravity CLI']]){
+  add('antigravity',join(home,'.gemini',dir,'conversations'),{name,format:'sqlite',mode:'request',cacheIncluded:false,reasoningIncluded:true});
+ }
  for(const base of new Set([env.KIMI_CODE_HOME||join(home,'.kimi-code'),env.KIMI_HOME||join(home,'.kimi')]))add('kimi',join(base,'sessions'));
  add('opencode',env.OPENCODE_DB||join(env.XDG_DATA_HOME||join(home,'.local','share'),'opencode'));
  for(const editor of ['Code','Code - Insiders','VSCodium','Cursor'])for(const [tool,extension] of [['cline','saoudrizwan.claude-dev'],['roo','rooveterinaryinc.roo-cline']])add(tool,join(env.APPDATA||join(home,'AppData','Roaming'),editor,'User','globalStorage',extension));
@@ -24,6 +27,10 @@ export function validateSource(draft){
  if(typeof draft.path!=='string'||!isAbsolute(draft.path.trim()))throw Error('请选择绝对路径');
  const format=draft.format||'auto';if(!FORMATS.includes(format))throw Error('不支持的文件格式');
  if(draft.tool==='dsh'&&!['auto','jsonl','jsonl.zstd'].includes(format))throw Error('Harness 请选择自动或 JSONL 格式');
+ if(draft.tool==='antigravity'){
+  if(!['auto','sqlite'].includes(format))throw Error('反重力只支持自动或 SQLite 格式');
+  draft={...draft,mode:'request',mapping:{},recordsPath:'',table:'',cacheIncluded:false,reasoningIncluded:true};
+ }
  const mapping={};for(const [key,value] of Object.entries(draft.mapping||{})){if(!['id','sessionId','timestamp','model','provider','workspace','input','output','cacheRead','cacheWrite','reasoning','total','status'].includes(key))throw Error('不支持的映射字段');if(typeof value!=='string'||value.length>200||!/^[$\w.\[\]-]*$/.test(value))throw Error('字段路径格式无效');mapping[key]=value;}
  if(draft.tool==='custom'&&!Object.keys(mapping).some(k=>['input','output','total'].includes(k)))throw Error('请映射至少一个用量字段');
  const recordsPath=String(draft.recordsPath||'');if(recordsPath&&!/^[$\w.\[\]-]+$/.test(recordsPath))throw Error('记录路径格式无效');

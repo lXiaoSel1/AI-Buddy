@@ -1,4 +1,4 @@
-export const TOOL_NAMES={codex:'Codex',claude:'Claude Code',gemini:'Gemini CLI',kimi:'Kimi Code CLI',opencode:'OpenCode',cline:'Cline',roo:'Roo Code',dsh:'DeepSeek Harness',companion:'AI娘',custom:'自定义'};
+export const TOOL_NAMES={codex:'Codex',claude:'Claude Code',gemini:'Gemini CLI',antigravity:'Antigravity',kimi:'Kimi Code CLI',opencode:'OpenCode',cline:'Cline',roo:'Roo Code',dsh:'DeepSeek Harness',companion:'AI娘',custom:'自定义'};
 export const PROVIDER_NAMES={openai:'OpenAI',anthropic:'Anthropic',google:'Google',zhipu:'智谱 GLM',moonshot:'Moonshot Kimi',volcengine:'火山方舟 / 豆包',deepseek:'DeepSeek',qwen:'通义千问',xai:'xAI Grok',openrouter:'OpenRouter',minimax:'MiniMax',unknown:'未记录'};
 export function providerFor(model='',reported=''){
  const text=String(['custom','openai-compatible'].includes(reported)?model:reported||model).toLowerCase();

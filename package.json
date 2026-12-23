@@ -1,6 +1,6 @@
 {
   "name": "ai-buddy",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "description": "Local AI usage monitoring and desktop companion",
   "type": "module",
   "private": true,

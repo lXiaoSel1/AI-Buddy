@@ -44,11 +44,12 @@ test('Migration keeps local Codex; active turn locks connection and errors never
  let release;const gate=new Promise(r=>release=r);const turn=router.runTurn(async()=>{assert.equal(router.currentSelection().model,'a');await gate;return output(router.stream({messages:[{role:'user',content:'hi'}]}));});
  await assert.rejects(()=>router.activate(second.id),/等待/);await assert.rejects(()=>router.save({...first,model:'changed'}),/等待/);await router.save({...second,model:'other'});release();assert.match(await turn,/你好呀/);
  server.setFailure({status:401});await assert.rejects(()=>output(router.stream({messages:[{role:'user',content:'hi'}]})),/Key 无效/);assert.equal(codex.calls,0);await router.activate(second.id);assert.equal(router.currentSelection().model,'other');
- server.setFailure(null);server.setDelay(1500);await assert.rejects(()=>output(router.stream({messages:[{role:'user',content:'hi'}]})),/取消或超时/);
+ server.setFailure(null);server.setDelay(1500);await assert.rejects(()=>output(router.stream({messages:[{role:'user',content:'hi'}]})),{message:'模型长时间未返回数据',code:'GAME_MODEL_TIMEOUT'});assert.equal(codex.calls,0);
 });
 test('Saving retains encrypted key only for the same endpoint; clearing, missing and undecryptable keys give configuration errors',async t=>{
- const {router,server}=await setup(t);let p=await router.save({kind:'openai',baseUrl:server.url+'/responses',model:'fixture',key:'fake-secret'});p=await router.save({...p,key:'',name:'changed'});assert.equal(p.keyConfigured,true);await router.activate(p.id);
- p=await router.save({...p,baseUrl:server.url+'/different',key:''});assert.equal(p.keyConfigured,false);await assert.rejects(()=>router.activate(p.id),/填写 API Key/);
+ const {router,server}=await setup(t);const local=await router.save({kind:'openai',baseUrl:server.url+'/responses',model:'fixture'});await router.activate(local.id);assert.equal(router.view().activeId,local.id);
+ let p=await router.save({kind:'openai',baseUrl:'https://fixture.invalid/responses',model:'fixture',key:'fake-secret'});p=await router.save({...p,key:'',name:'changed'});assert.equal(p.keyConfigured,true);await router.activate(p.id);
+ p=await router.save({...p,baseUrl:'https://fixture.invalid/different',key:''});assert.equal(p.keyConfigured,false);await assert.rejects(()=>router.activate(p.id),/填写 API Key/);
  p=await router.save({...p,key:'fake-secret'});await router.save({...p,key:'',clearKey:true});await assert.rejects(()=>router.activate(p.id),/填写 API Key/);
  await router.save({...p,key:'fake-secret'});router.crypto={...fakeCrypto,decryptString:()=>{throw Error('WINDOWS SECRET');}};await assert.rejects(()=>router.activate(p.id),error=>error.message==='API Key 无法解密，请重新填写');
 });

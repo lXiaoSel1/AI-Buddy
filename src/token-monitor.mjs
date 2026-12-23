@@ -18,6 +18,7 @@ import {UsageQuery,resolveZone} from './usage-query.mjs';
 import {PriceService} from './pricing.mjs';
 import {TokenSources,TOOL_NAMES,providerFor} from './token-sources.mjs';
 import {fileRecords,acceptsFile,parseTokenRecord} from './token-adapters.mjs';
+import {antigravityPending,antigravityStamp} from './antigravity-usage.mjs';
 import {inspectDshLog,selectDshLogs} from './dsh-log.mjs';
 import {createSnapshotStorage,readJson} from './storage.mjs';
 import {WorkUsageAttribution,normalizeManagedWorkSource} from './work-usage-attribution.mjs';
@@ -47,12 +48,18 @@ export class GenericTokenLedger {
  constructor(repository=null){this.repository=repository;this.records=repository?repository.map("generic"):new Map();this.pending=[];this.revision=0;this.startedAt=Date.now();this.groups=repository?{keys:()=>repository.groups(['generic']),get(key){return {values:function*(){for(const[,v]of repository.entries('generic',{group:key,ordered:true}))yield v;}};}}:new Map();this.dirtyGroups=new Set();this.snapshotDirty=new Set();this.snapshotPartitions=new Map();this.snapshotBuilds=0;this.snapshotCheckpoints=new Map();}
  ingest(event,persist=true){
   if(!event.timestamp)return false;
-  const key=event.tool+':'+event.sessionId+':'+event.requestId,old=this.records.get(key),value={...event,key,workBase:old?.workBase??(event.workEligible===false?(event.usage.total||0):0)};
+  // Antigravity copies may be renamed across applications. Missing IDs are
+  // already scoped to the database, index and time by antigravityRecords.
+  const scope=event.tool==='antigravity'?'response':event.sessionId;
+  const key=event.tool+':'+scope+':'+event.requestId,old=this.records.get(key);
+  // Keep any corrections under the first session so a renamed copy cannot
+  // leave a second version of the row in the in-memory session index.
+  const value={...event,key,sessionId:old?.sessionId??event.sessionId,workBase:old?.workBase??(event.workEligible===false?(event.usage.total||0):0)};
   if(old){if(JSON.stringify(old.usage)===JSON.stringify(value.usage)&&old.status===value.status&&old.model===value.model&&old.reportedProvider===value.reportedProvider&&JSON.stringify(old.connectionIdentity)===JSON.stringify(value.connectionIdentity))return false;
    // Streaming corrections update the same request; totals never regress silently.
    if(event.tool!=='dsh'||event.usageAuthority!=='replace')for(const k of Object.keys(emptyUsage()))if(old.usage[k]!==null&&(value.usage[k]===null||value.usage[k]<old.usage[k]))value.usage[k]=old.usage[k];
   }
-  this.records.set(key,value);const group=event.tool+':'+event.sessionId;if(!this.repository){if(!this.groups.has(group))this.groups.set(group,new Map());this.groups.get(group).set(key,value);}this.dirtyGroups.add(group);this.snapshotDirty.add(group);this.revision++;if(persist&&!this.repository)this.pending.push(value);return true;
+  this.records.set(key,value);const group=event.tool+':'+value.sessionId;if(!this.repository){if(!this.groups.has(group))this.groups.set(group,new Map());this.groups.get(group).set(key,value);}this.dirtyGroups.add(group);this.snapshotDirty.add(group);this.revision++;if(persist&&!this.repository)this.pending.push(value);return true;
  }
  snapshot(sources,now=Date.now(),legacySessions=new Set(),workUsage=null){
   if(this.repository)return this.partitionedSnapshot(sources,now,legacySessions,workUsage);
@@ -113,13 +120,14 @@ export class TokenMonitor {
  async initialize(){await this.workUsage.ready;await this.prices.ready;await this.attribution.ready;await this.sources.init();const cache=this.repository?.meta("state")??await readJson(this.cache,{files:[]});this.files=new Map(cache.files);this.taskStates=new Map(cache.taskStates||[]);this.terminalWatermarks=new Map(cache.terminalWatermarks||[]);
   if(this.repository)await migrateGeneric(this.repository,this.dataFile,this.ledger,cache);else try{const reader=createInterface({input:createReadStream(this.dataFile),crlfDelay:Infinity});for await(const line of reader){let row;try{row=JSON.parse(line);}catch{continue;}this.ledger.ingest(row,false);}}catch(e){if(e.code!=='ENOENT')throw e;}
   if(this.repository)this.repository.publish({ready:true,state:cache});
-  await this.restartLegacy();await this.scan(true);if(this.closed)return this;this.syncAnalytics();this.warm=true;this.timer=setInterval(()=>void this.scan(false).catch(e=>this.errors.set('scan',e.message)),this.refreshIntervalMs);return this;
+  await this.restartLegacy();if(this.stopRequested)return this;await this.scan(true);if(this.closed||this.stopRequested)return this;this.syncAnalytics();this.warm=true;this.timer=setInterval(()=>void this.scan(false).catch(e=>this.errors.set('scan',e.message)),this.refreshIntervalMs);return this;
  }
  // Restarts run one after another, so two quick source changes cannot leave an
  // earlier monitor running unseen (D2-5). A failed start is shown in errors.
  restartLegacy(){
-  const run=async()=>{this.legacyRestarting=true;try{const roots=this.sources.list().filter(s=>s.enabled&&['codex','claude'].includes(s.tool)).map(s=>({provider:s.tool,path:s.path}));if(this.legacy&&!this.legacy.closed&&this.legacyReady){await this.legacy.updateRoots(roots,this.workUsage?.view??null);this.errors.delete('legacy-monitor');if(this.repository)this.syncAnalytics();return;}if(this.legacy&&!this.legacy.closed)await this.legacy.close();this.legacyReady=false;this.legacy=new LocalMonitor({...this.options,persistentHistory:!!this.repository,roots,projectAttribution:this.workUsage?.view??null,refreshIntervalMs:this.refreshIntervalMs,onUpdate:v=>{this.legacySnapshot=v;this.legacySnapshotOwner=this.legacy;this.legacySnapshotRevision=this.legacy.ledger.revision;this.emit();}});
-   try{await this.legacy.start();this.legacyReady=true;this.errors.delete('legacy-monitor');}catch(error){this.errors.set('legacy-monitor','用量监控启动失败：'+error.message);this.emit();throw error;}if(this.repository)this.syncAnalytics();}finally{this.legacyRestarting=false;}};
+  const run=async()=>{if(this.stopRequested)return;this.legacyRestarting=true;try{const roots=this.sources.list().filter(s=>s.enabled&&['codex','claude'].includes(s.tool)).map(s=>({provider:s.tool,path:s.path}));if(this.legacy&&!this.legacy.closed&&this.legacyReady){await this.legacy.updateRoots(roots,this.workUsage?.view??null);this.errors.delete('legacy-monitor');if(this.repository)this.syncAnalytics();return;}if(this.legacy&&!this.legacy.closed)await this.legacy.close();this.legacyReady=false;this.legacy=new LocalMonitor({...this.options,persistentHistory:!!this.repository,roots,projectAttribution:this.workUsage?.view??null,refreshIntervalMs:this.refreshIntervalMs,onUpdate:v=>{this.legacySnapshot=v;this.legacySnapshotOwner=this.legacy;this.legacySnapshotRevision=this.legacy.ledger.revision;this.emit();}});
+   if(this.stopRequested)this.legacy.stop();
+   try{await this.legacy.start();if(this.stopRequested)return;this.legacyReady=true;this.errors.delete('legacy-monitor');}catch(error){this.errors.set('legacy-monitor','用量监控启动失败：'+error.message);this.emit();throw error;}if(this.repository)this.syncAnalytics();}finally{this.legacyRestarting=false;}};
   return this.legacyRestart=(this.legacyRestart??Promise.resolve()).catch(()=>{}).then(run);
  }
  setRefreshInterval(ms){this.refreshIntervalMs=ms;this.legacy?.setRefreshInterval(ms);if(this.timer){clearInterval(this.timer);this.timer=setInterval(()=>void this.scan(false).catch(e=>this.errors.set('scan',e.message)),ms);}}
@@ -151,7 +159,7 @@ export class TokenMonitor {
   if(!this.warm||!this.knownSources.has(source.id)||Date.parse(event.timestamp)<this.ledger.startedAt||!['completed','error'].includes(event.outcome)||source.primary===false)return;
   this.pendingFeedback.push({eventId:key+':'+event.turn+':'+event.seq,provider:'dsh',sessionKey:key,turnKey:event.turn,source:event.outcome==='completed'?'completed':'failed',outcome:event.outcome==='completed'?'completed':'failed',id:event.outcome==='completed'?'jump':'fail',cycles:event.outcome==='completed'?2:1,text:event.outcome==='completed'?'DeepSeek Harness完成任务啦，辛苦了～':'DeepSeek Harness日志记录了错误，点我查看。'});
  }
- async discover(source,path=source.path,found=[]){try{const info=await stat(path);if(info.isFile()){if(acceptsFile(source,path))found.push(path);return found;}for(const item of await readdir(path,{withFileTypes:true})){if(item.isSymbolicLink()||['node_modules','.git'].includes(item.name))continue;if(item.isDirectory())await this.discover(source,join(path,item.name),found);else if(item.isFile()&&acceptsFile(source,join(path,item.name)))found.push(join(path,item.name));}}catch(e){if(e.code!=='ENOENT')throw e;}return found;}
+ async discover(source,path=source.path,found=[]){try{const info=await stat(path);if(info.isFile()){if(acceptsFile(source,path))found.push(path);return found;}for(const item of await readdir(path,{withFileTypes:true})){if(item.isSymbolicLink()||['node_modules','.git'].includes(item.name))continue;if(item.isDirectory()&&source.tool!=='antigravity')await this.discover(source,join(path,item.name),found);else if(item.isFile()&&acceptsFile(source,join(path,item.name)))found.push(join(path,item.name));}}catch(e){if(e.code!=='ENOENT')throw e;}return found;}
  nativeSourceCounts(sources){
   const signature=JSON.stringify(sources.map(s=>[s.id,s.tool,s.path])),owner=this.legacySnapshotOwner,revision=this.legacySnapshotRevision,cached=this.nativeSourceCountCache;
   if(cached?.owner===owner&&cached.revision===revision&&cached.signature===signature&&(owner||cached.snapshot===this.legacySnapshot))return cached.counts;
@@ -161,15 +169,38 @@ export class TokenMonitor {
  }
  async scan(full=false){if(this.busy&&!full)return;while(this.busy&&!this.closed)await new Promise(r=>setTimeout(r,10));if(this.closed)return;this.busy=true;try{
   const sources=this.sources.list().filter(s=>s.enabled&&!['codex','claude'].includes(s.tool));
-  if(full||Date.now()-this.lastDiscovery>30000){this.paths=[];for(const source of sources){try{const found=await this.discover(source),paths=source.tool==='dsh'?selectDshLogs(found):found;this.paths.push(...paths.map(path=>({path,source})));if(!this.watchers.some(w=>w.path===source.path)){try{const watcher=watch(source.path,{recursive:true},()=>{this.lastDiscovery=0;void this.scan(false);});watcher.on('error',()=>{});this.watchers.push({path:source.path,watcher});}catch{}}}catch(e){this.sources.statuses.set(source.id,{message:e.code==='EACCES'?'无读取权限':e.message});}}this.lastDiscovery=Date.now();}
+  if(full||Date.now()-this.lastDiscovery>30000){this.paths=[];for(const source of sources){try{const found=await this.discover(source),paths=source.tool==='dsh'?selectDshLogs(found):found;this.paths.push(...paths.map(path=>({path,source})));if(!this.watchers.some(w=>w.path===source.path)){try{const watcher=watch(source.path,{recursive:source.tool!=='antigravity'},()=>{this.lastDiscovery=0;void this.scan(false);});watcher.on('error',()=>{});this.watchers.push({path:source.path,watcher});}catch{}}}catch(e){this.sources.statuses.set(source.id,{message:e.code==='EACCES'?'无读取权限':e.message});}}this.lastDiscovery=Date.now();}
   void this.prices.tick().catch(()=>{});
   const enabled=new Set(sources.map(s=>s.id)),counts=new Map(),failedSources=new Set();
-  for(const {path,source:stale} of this.paths||[]){if(!enabled.has(stale.id))continue;const source=sources.find(s=>s.id===stale.id);try{const result=await this.read(path,source);const count=counts.get(source.id)||{records:0,missing:0};count.records+=result.records;count.missing+=result.missing;counts.set(source.id,count);this.errors.delete(path);}catch(e){failedSources.add(source.id);this.errors.set(path,e.message);this.sources.statuses.set(source.id,{message:e.code==='EACCES'?'无读取权限':e.message});}}
-  for(const [id,c] of counts)if(!failedSources.has(id))this.sources.statuses.set(id,{...c,message:c.records?(c.missing?'部分记录缺少用量':'正常读取'):'等待首次请求',updatedAt:new Date().toISOString()});
+  for(const {path,source:stale} of this.paths||[]){if(this.closing||this.stopRequested)break;if(!enabled.has(stale.id))continue;const source=sources.find(s=>s.id===stale.id);try{const result=await this.read(path,source);const count=counts.get(source.id)||{records:0,missing:0};count.records+=result.records;count.missing+=result.missing;if(result.deferred)count.deferred=true;counts.set(source.id,count);this.errors.delete(path);}catch(e){failedSources.add(source.id);this.errors.set(path,e.message);this.sources.statuses.set(source.id,{message:e.code==='EACCES'?'无读取权限':e.message});}}
+  for(const [id,c] of counts)if(!failedSources.has(id))this.sources.statuses.set(id,{...c,message:c.deferred?antigravityPending:c.missing?'部分记录缺少用量':c.records?'正常读取':'等待首次请求',updatedAt:new Date().toISOString()});
   const nativeSources=this.sources.list().filter(s=>s.enabled&&['codex','claude'].includes(s.tool)),nativeCounts=this.nativeSourceCounts(nativeSources);for(const source of nativeSources){const count=nativeCounts.get(source.id);if(count.records)this.sources.statuses.set(source.id,{records:count.records,message:count.hasUsage?'正常读取':'已读取记录，但未提供 token 用量',updatedAt:new Date().toISOString()});}
   for(const source of sources)this.knownSources.add(source.id);await this.persist();this.emit();for(const event of this.pendingFeedback.splice(0))this.onTaskFeedback(event);this.onSources(await this.sources.view());
  }finally{this.busy=false;}}
- async read(path,source){const info=await stat(path),wal=await stat(path+'-wal').catch(()=>null),stamp=info.mtimeMs+':'+(wal?.mtimeMs||0)+':'+(wal?.size||0),key=source.id+':'+path,old=this.files.get(key);
+ async readAntigravity(path,source){
+  const stamp=await antigravityStamp(path),waiting={records:0,missing:0,deferred:true};
+  if(!stamp)return waiting;
+  const key=source.id+':'+hash(path),old=this.files.get(key),signature=hash(JSON.stringify(source));
+  if(old?.stamp===stamp&&old.signature===signature)return old.counts;
+  const stopRequested=()=>this.closing||this.stopRequested;
+  const counts={records:0,missing:0};
+  for await(const item of fileRecords(path,{...source,stopRequested})){
+   if(item.deferred||stopRequested())return waiting;
+   if(item.invalid){counts.missing++;continue;}
+   const [event]=parseTokenRecord(source,item.row,{},path,item.index);
+   if(!event.timestamp){counts.missing++;continue;}
+   this.ledger.ingest({...event,overlapGroup:source.overlapGroup,primary:source.primary,observedAt:Date.now(),workEligible:this.warm&&this.knownSources.has(source.id)});
+   counts.records++;
+   if(event.usage.total===null)counts.missing++;
+   if(counts.records%200===0)await new Promise(resolve=>setImmediate(resolve));
+  }
+  if(stopRequested())return waiting;
+  this.files.set(key,{stamp,signature,counts});this.cacheRevision++;
+  return counts;
+ }
+ async read(path,source){
+  if(source.tool==='antigravity')return this.readAntigravity(path,source);
+  const info=await stat(path),wal=await stat(path+'-wal').catch(()=>null),stamp=info.mtimeMs+':'+(wal?.mtimeMs||0)+':'+(wal?.size||0),key=source.id+':'+path,old=this.files.get(key);
   const signature=hash(JSON.stringify(source));if(old&&old.size===info.size&&old.stamp===stamp&&old.signature===signature)return old.counts;
   const handle=await open(path,'r'),fingerprint=async(position,length)=>{const bytes=Buffer.alloc(length);const r=await handle.read(bytes,0,length,position);return hash(bytes.subarray(0,r.bytesRead));};
   let offset=(path.endsWith('.jsonl')||path.endsWith('.jsonl.zstd'))&&old?.signature===signature?old.offset||0:0;
@@ -311,10 +342,12 @@ export class TokenMonitor {
    for(const path of found.slice(0,10)){let id=basename(path,'.jsonl').match(/[a-f0-9]{8}-[a-f0-9-]{27}$/i)?.[0]||basename(path,'.jsonl');for await(const item of fileRecords(path,{...args,format:'jsonl'})){if(item.invalid)invalid++;if(item.row){id=args.tool==='codex'?ledger.ingestCodex(item.row,id,path):ledger.ingestClaude(item.row,id,path);if(++count>=2000)break;}}if(count>=2000)break;}
    const rows=[...ledger.requestGroups.keys()].flatMap(k=>ledger.requestRows(k)).slice(0,20);return {rows:rows.map(r=>({...r,...resolveIdentity(r,args)})),schemas:[],invalid,files:found.length,complete:rows.length>0,note:'只读预览，尚未保存；最多预览 10 个文件、2000 条记录'};
   }
-  if(action==='preview'){const {validateSource}=await import('./token-sources.mjs');const source=validateSource(args),found=await this.discover(source),paths=source.tool==='dsh'?selectDshLogs(found):found,rows=[],schemas=[];let invalid=0;for(const path of paths.slice(0,10)){const meta=source.tool==='dsh'?await inspectDshLog(path)||{}:{};for await(const item of fileRecords(path,source)){if(item.metadata)Object.assign(meta,item.metadata);if(item.schema)schemas.push(...item.schema);if(item.invalid)invalid++;if(item.row)rows.push(...parseTokenRecord(source,item.row,meta,path,item.index).filter(row=>row.kind!=='task'));if(rows.length>=20)break;}if(rows.length>=20)break;}return {rows:rows.slice(0,20).map(r=>({...r,...resolveIdentity(r,source)})),schemas,invalid,files:paths.length,complete:rows.length>0&&rows.every(r=>r.timestamp&&r.usage.total!==null)};}
+  if(action==='preview'){const {validateSource}=await import('./token-sources.mjs');const source=validateSource(args),found=await this.discover(source),paths=source.tool==='dsh'?selectDshLogs(found):found,rows=[],schemas=[];let invalid=0,deferred=0;for(const path of paths.slice(0,10)){const meta=source.tool==='dsh'?await inspectDshLog(path)||{}:{};for await(const item of fileRecords(path,source)){if(item.metadata)Object.assign(meta,item.metadata);if(item.schema)schemas.push(...item.schema);if(item.deferred)deferred++;if(item.invalid)invalid++;if(item.row)rows.push(...parseTokenRecord(source,item.row,meta,path,item.index).filter(row=>row.kind!=='task'));if(rows.length>=20)break;}if(rows.length>=20)break;}return {rows:rows.slice(0,20).map(r=>({...r,...resolveIdentity(r,source)})),schemas,invalid,...deferred?{deferred}:{},files:paths.length,complete:!deferred&&rows.length>0&&rows.every(r=>r.timestamp&&r.usage.total!==null&&(source.tool!=='antigravity'||(!invalid&&r.model&&['cacheRead','cacheWrite','reasoning'].every(k=>r.usage[k]!==null))))};}
   if(action==='refresh'){this.lastDiscovery=0;await this.legacy.scan(true);await this.scan(true);return this.sources.view();}
   const old=JSON.stringify(this.sources.list().filter(s=>s.enabled&&['codex','claude'].includes(s.tool)));const result=await this.sources.action(action,args);if(action!=='get'&&action!=='export'){if(old!==JSON.stringify(this.sources.list().filter(s=>s.enabled&&['codex','claude'].includes(s.tool))))await this.restartLegacy();this.lastDiscovery=0;await this.scan(true);}return result;
  }
  ingestCompanion(row){this.legacy.ingestCompanion(row);this.legacy.emit();}
+ // d2m s-quit-slow：退出时先叫停首次读取（读到哪算哪，进度照常落盘），close 仍在启动结束后做最终保存。
+ stop(){this.stopRequested=true;this.closing=true;this.legacy?.stop();}
  async close(){if(this.closed)return;this.closing=true;clearInterval(this.timer);await this.managedSourceTail;await this.flushManagedWorkSources();this.closed=true;await this.starting?.catch(()=>{});await this.legacyRestart?.catch(()=>{});for(const {watcher} of this.watchers)watcher.close();while(this.busy)await new Promise(r=>setTimeout(r,20));await this.persist();await this.legacy?.close();this.repository?.close();}
 }

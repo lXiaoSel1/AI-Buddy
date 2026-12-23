@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHostDependencyCoordinator} from '../src/plugin-platform.mjs';
 import {setupCommunity,catalog} from './support/community-fixtures.mjs';
+import {DSH_PREVIEW_NOTICE} from '../src/dsh-preview-notice.mjs';
+import {DSH_PUBLIC_COMPONENT} from '../src/dsh-platform/component-download.mjs';
 const gate=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return {promise,resolve,reject};};
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 const components=[{id:'dsh',ready:false,downloadBytes:198580207},{id:'ffmpeg',ready:false,downloadBytes:266085149}];
@@ -35,6 +37,30 @@ test('actual community service freezes signed Bili input without a fake native p
  const input=catalog(f.pub);input.works[0].packageName='@ai-buddy/bilibili-companion';input.works[0].releases[0].package.packageName='@ai-buddy/bilibili-companion';await f.load(input);
  const plan=await f.service.action({action:'dsh-plan',sourceId:f.pub.source.sourceId,id:'test.tools'});assert.equal(plan.hostPlanKind,'plugin-with-host-components');assert.equal(Object.hasOwn(plan,'backendPlan'),false);assert.equal(f.calls.length,0);assert.equal(plan.hostComponents[1].downloadBytes,266085149);
  const request={action:'dsh-install',planId:plan.planId,grantedCapabilities:plan.declaredCapabilities};const a=await f.service.action(request);await f.service.action(request);await f.service.drainMaintenance();assert.equal(a.job.operation,'install');assert.equal(f.calls.filter(row=>row[0]==='plan').length,1);assert.equal(f.calls.filter(row=>row[0]==='install').length,1);const installed=f.service.snapshot().dsh.installed[0];assert.equal(installed.enabled,false);assert.deepEqual(installed.grantedCapabilities,plan.declaredCapabilities);
+});
+
+test('combined Bili planning uses pinned compatibility, then rechecks the real runtime before admission',async t=>{
+ assert.equal(DSH_PREVIEW_NOTICE.sourceCommit,DSH_PUBLIC_COMPONENT.sourceCommit);
+ const trusted=new Set();
+ const coordinator=createHostDependencyCoordinator({describe:async()=>({components}),prepare:async()=>{}});
+ t.after(()=>coordinator.close());
+ const hostDependencies={runtimeVersion:DSH_PREVIEW_NOTICE.componentVersion,plan:value=>coordinator.plan(value),run:value=>coordinator.run(value)};
+ const f=await setupCommunity(t,{officialFingerprints:trusted,hostDependencies});
+ trusted.add(f.pub.source.keyFingerprint);
+ const data=catalog(f.pub),work=data.works[0],supported=work.releases[0];
+ work.packageName=supported.package.packageName='@ai-buddy/bilibili-companion';
+ supported.package.compatibility.dsh='>=0.2.1-rc.3';
+ const newer=structuredClone(supported);newer.version=newer.package.exactVersion='1.0.1';
+ newer.package.compatibility.dsh='>=5.0.0';work.releases.push(newer);await f.load(data);
+ const request={action:'dsh-plan',sourceId:f.pub.source.sourceId,id:work.id};
+ const plan=await f.service.action(request);
+ assert.equal(plan.packageRef.exactVersion,supported.version);
+ await assert.rejects(f.service.action({...request,version:newer.version}),{code:'PLUGIN_INCOMPATIBLE'});
+ assert.deepEqual(f.calls,[]);
+ let checked=0;
+ f.backend.probe=async()=>{checked++;return {ready:true,version:'0.2.1-rc.2'};};
+ await assert.rejects(f.service.action({action:'dsh-install',planId:plan.planId,grantedCapabilities:plan.declaredCapabilities}),{code:'PLUGIN_INCOMPATIBLE'});
+ assert.equal(checked,1);assert.deepEqual(f.calls,[]);assert.deepEqual(f.service.snapshot().maintenance.jobs,[]);
 });
 
 // H1/H2 regressions authored before product repair. Root alone executes RED/GREEN.

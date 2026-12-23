@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,writeFile,appendFile,mkdir,readFile} from 'node:fs/promises';
+import {mkdtemp,writeFile,appendFile,mkdir,readFile,copyFile,readdir,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {DatabaseSync} from 'node:sqlite';
@@ -9,6 +9,162 @@ import {providerFor} from '../src/token-types.mjs';
 import {normalizeTokens,parseTokenRecord,fileRecords} from '../src/token-adapters.mjs';
 import {GenericTokenLedger,TokenMonitor,mergeSnapshots} from '../src/token-monitor.mjs';
 import {UsageLedger} from '../src/ledger.mjs';
+import {amount} from '../src/analytics-ui.mjs';
+import {renderToStaticMarkup} from 'react-dom/server';
+import {createElement} from 'react';
+import * as settings from '../src/token-settings.mjs';
+test('Antigravity auto-discovery includes desktop, IDE and CLI independently of Gemini CLI',async()=>{
+ const home=join(tmpdir(),'Antigravity fixture');
+ const registry=await new TokenSources({home,dataRoot:join(home,'data'),env:{GEMINI_CLI_HOME:join(home,'other')}}).init();
+ const view=await registry.view(),sources=view.sources.filter(s=>s.tool==='antigravity');
+ assert.deepEqual(sources.map(s=>s.path),['antigravity','antigravity-ide','antigravity-cli'].map(dir=>join(home,'.gemini',dir,'conversations')));
+ assert.equal(view.tools.antigravity,'Antigravity');
+ assert.ok(sources.every(s=>s.enabled&&s.automatic&&s.format==='sqlite'&&s.mode==='request'&&s.cacheIncluded===false&&s.reasoningIncluded===true));
+ assert.equal(new Set(sources.map(s=>s.name)).size,3);
+ assert.throws(()=>validateSource({...sources[0],format:'jsonl'}),/SQLite/);
+});
+// Synthetic Antigravity protobuf fields, deliberately including non-metering payloads.
+function varint(n){
+ const bytes=[];
+ while(n>=128){bytes.push(128+n%128);n=Math.floor(n/128);}
+ return Buffer.from([...bytes,n]);
+}
+const uint=(tag,n)=>Buffer.concat([varint(tag*8),varint(n)]);
+function nested(tag,...parts){
+ const bytes=Buffer.concat(parts.map(p=>Buffer.from(p)));
+ return Buffer.concat([varint(tag*8+2),varint(bytes.length),bytes]);
+}
+const agFile='00000000-0000-4000-8000-000000000001.db';
+function agInsert(db,idx,{response='private-response-'+idx,step=idx,ts=1791676799,output=7,input=10,model='gemini-fixture'}={}){
+ const stats=nested(4,uint(2,input),output==null?[]:uint(3,output),uint(5,80),nested(8,'private-header'),uint(9,4),nested(11,response));
+ const data=Buffer.concat([nested(1,nested(1,'private-instruction'),nested(2,'private-body'),stats,nested(21,model)),nested(2,varint(step)),nested(4,'private-execution')]);
+ db.prepare('INSERT INTO gen_metadata VALUES (?,?)').run(idx,data);
+ if(ts)db.prepare('INSERT OR IGNORE INTO steps VALUES (?,?,?)').run(step,nested(1,uint(1,ts),uint(2,234000000)),'private-step');
+}
+async function agFixture(t){
+ const home=await mkdtemp(join(tmpdir(),'反重力 # % ')),dataRoot=join(home,'data'),dir=join(home,'.gemini','antigravity','conversations'),file=join(dir,agFile);
+ await mkdir(dir,{recursive:true});
+ function write(fn){const db=new DatabaseSync(file);try{fn(db);}finally{db.close();}}
+ write(db=>db.exec('PRAGMA journal_mode=WAL; CREATE TABLE gen_metadata(idx INTEGER PRIMARY KEY,data BLOB); CREATE TABLE steps(idx INTEGER PRIMARY KEY,metadata BLOB,step_payload TEXT);'));
+ const monitors=[];
+ t.after(async()=>{for(const monitor of monitors)await monitor.close();await rm(home,{recursive:true,force:true});});
+ let latest;
+ async function start(){
+  const monitor=new TokenMonitor({home,dataRoot,env:{},onUpdate:snapshot=>{latest=snapshot;}});
+  monitors.push(monitor);
+  return monitor.start();
+ }
+ return {home,dir,file,write,start,snapshot:()=>latest};
+}
+const agQuery=m=>m.action('statistics',{tool:'antigravity',preset:'all',timeZone:'UTC'});
+test('Antigravity renamed copies share response identity but local fallback IDs stay session scoped',async t=>{
+ const f=await agFixture(t);
+ f.write(db=>{agInsert(db,0);agInsert(db,1,{response:''});});
+ const cli=join(f.home,'.gemini','antigravity-cli','conversations');
+ await mkdir(cli,{recursive:true});
+ await copyFile(f.file,join(cli,agFile.replace('1.db','2.db')));
+ const monitor=await f.start();
+ assert.equal((await agQuery(monitor)).totals.requests,3);
+ assert.equal(f.snapshot().totals.antigravity.total,291);
+ await monitor.close();
+ const restarted=await f.start();
+ assert.equal((await agQuery(restarted)).totals.total,291);
+});
+test('Antigravity counts each response once, skips private material and preserves absent fields and true zero',async t=>{
+ const f=await agFixture(t);
+ f.write(db=>{
+  agInsert(db,0);
+  agInsert(db,1,{step:0});
+  agInsert(db,2,{ts:1791676800,input:0,output:null,model:''});
+ });
+ const ide=join(f.home,'.gemini','antigravity-ide','conversations');
+ await mkdir(ide,{recursive:true});await copyFile(f.file,join(ide,agFile));
+ const before=await readFile(f.file);
+ const monitor=await f.start();
+ const {totals}=await agQuery(monitor);
+ assert.equal(totals.requests,3);
+ assert.deepEqual([totals.input,totals.output,totals.cacheRead,totals.reasoning,totals.total],[20,14,240,12,194]);
+ assert.equal(amount(totals,'cacheWrite'),'未提供');
+ assert.match(amount(totals,'output'),/部分/);
+ assert.equal(f.snapshot().totals.antigravity.total,194);
+ const src=(await monitor.action('get')).sources.find(s=>s.path===f.dir);
+ assert.equal(src.missing,1);
+ const preview=await monitor.action('preview',src);
+ assert.deepEqual(preview.rows.map(r=>r.usage.total),[97,97,null]);
+ const html=renderToStaticMarkup(createElement(settings.AntigravityPreview,{preview}));
+ assert.match(html,/缓存读取.*缓存写入.*思考/);
+ assert.match(html,/gemini-fixture/);
+ assert.match(html,/>80<.*>未提供<.*>4</);
+ assert.match(html,/>0<.*>未提供</);
+ assert.doesNotMatch(html,/private-|未记录项目/);
+ assert.equal(preview.rows[2].usage.input,0);
+ assert.equal(preview.rows[2].timestamp,'2026-10-11T00:00:00.234Z');
+ assert.equal(preview.rows[0].timestamp,'2026-10-10T23:59:59.234Z');
+ assert.ok(preview.rows.every(r=>/^[0-9a-f]{64}$/.test(r.requestId)&&/^[0-9a-f]{64}$/.test(r.sessionId)));
+ assert.equal(preview.rows[0].serviceProvider,'unknown');
+ assert.equal(preview.rows[0].model,'gemini-fixture');
+ assert.doesNotMatch(JSON.stringify([preview,f.snapshot()]),/private-|step_payload/);
+ assert.deepEqual(await readdir(f.dir),[agFile]);
+ assert.deepEqual(await readdir(ide),[agFile]);
+ assert.deepEqual(await readFile(f.file),before);
+});
+test('Antigravity skips non-empty WAL/journal before opening and resumes after checkpoint, refresh and restart',async t=>{
+ const f=await agFixture(t);
+ f.write(db=>agInsert(db,0));
+ const side=f.file+'-wal';
+ await writeFile(side,'pending');
+ const monitor=await f.start(),source=async()=>(await monitor.action('get')).sources.find(s=>s.path===f.dir);
+ assert.equal((await agQuery(monitor)).totals.requests,0);
+ assert.match((await source()).status,/正在写入/);
+ const preview=await monitor.action('preview',await source());
+ assert.equal(preview.rows.length,0);
+ assert.equal(preview.deferred,1);
+ assert.match(renderToStaticMarkup(createElement(settings.AntigravityPreview,{preview})),/正在写入/);
+ assert.deepEqual(await readdir(f.dir),[agFile,agFile+'-wal']);
+ assert.equal(await readFile(side,'utf8'),'pending');
+ await writeFile(f.file+'-journal','pending');
+ await rm(side);
+ await monitor.scan(true);
+ assert.equal((await agQuery(monitor)).totals.requests,0);
+ await rm(f.file+'-journal');
+ await monitor.scan(true);
+ assert.equal((await agQuery(monitor)).totals.total,97);
+ assert.equal((await source()).status,'正常读取');
+ await monitor.close();
+ f.write(db=>{agInsert(db,1,{response:'private-response-0'});agInsert(db,2,{response:'',ts:1791676800});});
+ const restarted=await f.start();
+ assert.equal((await agQuery(restarted)).totals.requests,2);
+ await restarted.scan(true);
+ assert.equal((await agQuery(restarted)).totals.total,194);
+ await restarted.close();
+ const same=await f.start();
+ assert.equal((await agQuery(same)).totals.total,194);
+ assert.deepEqual(await readdir(f.dir),[agFile]);
+});
+test('Antigravity isolates malformed records, skips unrelated files and never substitutes mtime or interprets views',async t=>{
+ const f=await agFixture(t);
+ f.write(db=>{
+  agInsert(db,0,{ts:null});
+  db.exec("INSERT INTO gen_metadata VALUES(1,X'0aff'),(2,zeroblob(4194305))");
+  agInsert(db,3);
+ });
+ await writeFile(join(f.dir,'unrelated.db'),'invalid');
+ const child=join(f.dir,'nested');
+ await mkdir(child);await copyFile(f.file,join(child,agFile));
+ const monitor=await f.start();
+ const source=(await monitor.action('get')).sources.find(s=>s.path===f.dir);
+ const preview=await monitor.action('preview',source);
+ assert.equal(preview.files,1);
+ assert.equal(preview.invalid,2);
+ assert.equal(preview.rows[0].timestamp,null);
+ assert.equal(source.missing,3);
+ assert.equal((await agQuery(monitor)).totals.requests,1);
+ await monitor.close();
+ f.write(db=>db.exec('DROP TABLE gen_metadata; CREATE VIEW gen_metadata AS SELECT idx,step_payload AS data FROM steps;'));
+ const unsupported=await f.start();
+ assert.equal((await unsupported.action('get')).sources.find(s=>s.path===f.dir).status,'反重力用量记录格式不兼容');
+ assert.deepEqual((await readdir(f.dir)).sort(),[agFile,'nested','unrelated.db']);
+});
 const time='2026-10-11T10:00:00Z',source=(tool='custom')=>({id:'test',tool,path:join(tmpdir(),'test.jsonl'),mode:'request',mapping:{id:'id',sessionId:'session',timestamp:'ts',model:'model',input:'usage.in',output:'usage.out',total:'usage.total'}});
 test('Provider detection separates tool from model and preserves unknown labels',()=>{for(const [model,vendor] of [['glm-5','zhipu'],['gemini-new','google'],['kimi-new','moonshot'],['doubao-seed','volcengine'],['grok-next','xai']])assert.equal(providerFor(model),vendor);assert.equal(providerFor('future','private'), 'private');});
 test('Discovery uses current user, explicit environment overrides and no developer paths',()=>{const home=join(tmpdir(),'中文 用户'),codex=join(home,'custom-codex'),sources=defaultTokenSources({home,env:{CODEX_HOME:codex,APPDATA:join(home,'apps')},dataRoot:join(home,'whale')});assert.ok(sources.some(s=>s.tool==='codex'&&s.path===join(codex,'sessions')));assert.ok(sources.some(s=>s.tool==='roo'));assert.ok(sources.every(s=>s.path.startsWith(home)));});

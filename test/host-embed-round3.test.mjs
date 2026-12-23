@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
+import vm from 'node:vm';
 import {readFile} from 'node:fs/promises';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {createDshClientHost,publicLinkUrl,pluginWindowOpenHandler,pageEventScript,LINK_INTERVAL_MS} from '../src/dsh-platform/client-host.mjs';
 import {createWorkClientHost} from '../src/work-client-host.mjs';
-import {panelScript,PANEL_CHECK,pluginPageEntries,EMBED_TARGETS} from '../src/plugin-embed-targets.mjs';
+import {panelScript,PANEL_CHECK,pluginPageEntries,EMBED_TARGETS,PANEL_PLUGIN} from '../src/plugin-embed-targets.mjs';
 import {pluginPageAppearance,pluginFaceCss,validFace,EMBEDDED_FRAME_CSS,WINDOW_PAGE_CSS,DSH_NAG_GUARD,DSH_WORKSPACE_NAG,FACE_MAX_BYTES,FACES_MAX_BYTES} from '../src/plugin-page-appearance.mjs';
 import {builtinFaces,customFace,customFaces} from '../src/plugin-faces.mjs';
 import {loginAutoStarts,qrSecondsLeft,qrExpiryText,SocialLoginDialog,QR_LIFETIME_MS} from '../src/social-login-ui.mjs';
@@ -52,7 +53,17 @@ test('甲3: a separate window opens on the plugin it was opened for, after every
 test('甲3: the platform opens a community plugin\'s own window with its panel; embedded views keep their own handshake',async()=>{
  const platform=await read('src/plugin-platform.mjs'),host=await read('src/dsh-platform/client-host.mjs'),embed=await read('src/plugin-embed.mjs');
  assert.match(platform,/clientHost\.open\(descriptor,\{surface:embedScope\.getStore\(\)\?\.surface\?\?null,panel:embedScope\.getStore\(\)\?\.panel\?\?null\}\)/);
- assert.match(platform,/operation==='dsh-open-client'&&request\.external!==true&&!embedScope\.getStore\(\)\)\{const record=[^\n]*record\.packageName!=='@ai-buddy\/work-collaboration'[^\n]*embedScope\.run\(\{surface:null,panel:record\.packageName\}/);
+ const start=platform.search(/if\(operation==='dsh-open-client'\)\{\s*const record=installedClient/),end=platform.indexOf("if(operation==='social-accounts-list')",start);
+ assert.ok(start>0&&end>start);
+ const contexts=[],calls=[],record={packageName:'@ai-buddy/bilibili-companion'};let surface=null;
+ const dispatch=vm.runInNewContext("request=>{const operation=request.action;"+platform.slice(start,end)+"}",{
+  installedClient:()=>record,PANEL_PLUGIN,error:(message,code)=>Object.assign(Error(message),{code}),
+  workClientOpener:()=>calls.push('work'),community:{action:req=>calls.push(req.packageKey)},
+  embedScope:{getStore:()=>surface,run:(ctx,fn)=>{contexts.push({...ctx});return fn();}}});
+ const request={action:'dsh-open-client',packageKey:'bili'};
+ dispatch(request);dispatch({...request,external:true});surface={};dispatch(request);surface=null;
+ record.packageName='@ai-buddy/work-collaboration';dispatch(request);assert.throws(()=>dispatch({...request,external:true}),{code:'WORK_CLIENT_CONTROLLED_ONLY'});
+ assert.deepEqual(calls,['bili','work']);assert.deepEqual(contexts,[{surface:null,panel:'@ai-buddy/bilibili-companion'}]);
  // only separate windows are chosen by the host; the embedded view is settled by plugin-embed.mjs
  assert.match(host,/if\(!surface\)window\.webContents\.on\('did-finish-load'/);
  assert.match(embed,/const PANEL_SCRIPT=panelScript;/);
@@ -171,7 +182,8 @@ test('甲7 / C-4: a plugin page\'s scan request is shown over the current page o
  // the 账号连接 tab no longer re-opens a request on every visit
  assert.doesNotMatch(accounts,/login\.requested/);
  // a login started from the main window's dialog does not open a second dialog from this tab
- assert.match(accounts,/if\(!dialog&&!globalThis\.document\?\.querySelector\?\.\('dialog\[data-social-login\]\[open\]'\)\)for/);
+ assert.match(accounts,/if\(!unavailable&&!dialog&&!globalThis\.document\?\.querySelector\?\.\('dialog\[data-social-login\]\[open\]'\)\)for/);
+ assert.match(accounts,/ACTIVE_LOGIN\.includes\(login\.stateOf\(platform\)\.phase\)&&login\.stateOf\(platform\)\.phase!=='cleaning-up'/);
 });
 
 test('B7: account cards say which plugin uses the account and how the last check went',()=>{
@@ -196,7 +208,14 @@ test('A1 / A2 / G1: short English sidebar names, one name for Extensions, footer
  assert.match(dashboard,/title:line\+'\\n'\+sub,onClick/);assert.match(dashboard,/className:'side-status-row',key,title:label\+' · '\+value/);
  assert.match(dashboard,/pluginPageEntries\(pluginRecords,pluginDisplayName\)/);assert.match(dashboard,/if\(id\.startsWith\('ext:'\)\)/);
  // A2: social rows say connection and activity, not only whether the runtime loaded
- assert.match(dashboard,/pluginStatusRow\(record,\{accounts,activity,work:status\.work\}\)/);assert.match(dashboard,/action:'social-accounts-list'/);
+ assert.match(dashboard,/pluginStatusRow\(record,\{accounts,accountsUnavailable,activity,work:status\.work\}\)/);assert.match(dashboard,/action:'social-accounts-list'/);
+ const rowStart=dashboard.indexOf('const SOCIAL_STATUS='),rowEnd=dashboard.indexOf('const EMBED_FOOT=',rowStart);
+ assert.ok(rowStart>0&&rowEnd>rowStart);
+ const status=vm.runInNewContext(dashboard.slice(rowStart,rowEnd)+';pluginStatusRow',{t:x=>x,locale:()=>'zh-CN'});
+ const plugin={packageName:'@ai-buddy/qq-connect',enabled:true,runtimeVerified:true};
+ assert.deepEqual([...status(plugin,{accounts:[],accountsUnavailable:true})],['warn','账号连接暂不可用']);
+ assert.deepEqual([...status(plugin,{accounts:[]})],['warn','还没连接账号']);
+ assert.deepEqual([...status(plugin,{accounts:[{pluginId:plugin.packageName,enabled:true}]})],['ok','已连接 · 只回复允许的人']);
  for(const key of ['已连接 · 只回复允许的人','已连接 · 还没完成设置','还没连接账号','已连接 · 可以发评论','不用账号 · 只看不评论','加载中','没有进行中的任务','最近：{title}','在扩展中心看设置和权限','技术详情：错误代码和日志位置','错误代码：{code}','日志：{path}','这一页出错了，没能显示'])assert.ok(en[key],key);
 });
 

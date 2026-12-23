@@ -21,10 +21,17 @@ test('AF1 cancelled job is not rewritten by late failed source validation',async
  const job=await f.q.enqueue({operation:'enable',packageKey:'p',intent});const draining=f.q.drain();await entered.promise;await f.q.cancel(job.id);release.resolve();await draining;assert.equal(f.q.snapshot().jobs[0].state,'cancelled');assert.equal(f.executions.length,0);
 });
 test('AF1 capacity is enforced before writing and duplicate intent remains idempotent',async t=>{
- const f=await fixture(t);await f.q.close();const jobs=Array.from({length:10000},(_,i)=>({id:String(i),operation:'enable',packageKey:'p',intent,intentDigest:communityDigest(intent),idempotencyKey:'key-'+i,state:'completed'}));
+ const f=await fixture(t);await f.q.close();const jobs=Array.from({length:10000},(_,i)=>({id:String(i),operation:'enable',packageKey:'p',intent,intentDigest:communityDigest(intent),idempotencyKey:'key-'+i,state:'queued'}));
  await writeFile(join(f.directory,'maintenance-queue-v1.json'),JSON.stringify({schemaVersion:1,jobs}));await f.restart();
  assert.equal((await f.q.enqueue({operation:'enable',packageKey:'p',intent,idempotencyKey:'key-0'})).id,'0');
  await assert.rejects(f.q.enqueue({operation:'enable',packageKey:'new',intent}),{code:'COMMUNITY_QUEUE_CAPACITY'});await f.restart();assert.equal(f.q.snapshot().jobs.length,10000);
+});
+test('AF1 completed jobs are archived and still deduplicate after restart',async t=>{
+ const f=await fixture(t);await f.q.close();
+ const jobs=Array.from({length:201},(_,i)=>({id:String(i),operation:'enable',packageKey:'p',intent,intentDigest:communityDigest(intent),idempotencyKey:'done-'+i,state:'completed'}));
+ await writeFile(join(f.directory,'maintenance-queue-v1.json'),JSON.stringify({schemaVersion:1,jobs}));await f.restart();
+ assert.equal(f.q.snapshot().jobs.length,200);assert.equal(f.q.snapshot().jobs[0].id,'1');await f.restart();
+ assert.equal((await f.q.enqueue({operation:'enable',packageKey:'p',intent,idempotencyKey:'done-0'})).id,'0');assert.equal(f.executions.length,0);
 });
 test('AF1 legacy over-capacity valid evidence can be inspected without executing or rewriting it',async t=>{
  const f=await fixture(t);await f.q.close();const jobs=Array.from({length:10001},(_,i)=>({id:String(i),operation:'enable',packageKey:'p',intent,intentDigest:communityDigest(intent),idempotencyKey:'key-'+i,state:'queued'}));

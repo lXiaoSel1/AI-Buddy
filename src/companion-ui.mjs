@@ -4,7 +4,7 @@ import {VoiceDialogueLine,voiceDialogueState} from './voice/client.mjs';
 import {GalgameIcon,GalgamePaperHeading,GalgameInput,GalgameSentenceText,StageDialogueText,HistoryExpressionText,HistoryExpressionPreview,Ornament} from './galgame-redesign.mjs';
 import {groupSpeakerState,stableMembers} from './group-stage.mjs';
 import {affectionText} from './companion-display.mjs';
-import React,{useEffect,useRef,useState} from 'react';
+import React,{useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {FullMessageButton,FullMessageCSS,needsFullView} from './full-message-viewer.mjs';
 import {t} from './i18n.mjs';
 import {createR95ActionClient,r95GroupInputPolicy} from './r95-core-page.mjs';
@@ -368,9 +368,11 @@ function roundMembers(group,runtime,visibleSpoken){
 
 export function CompanionGroupDialogue({state,request,onManage,onPhoto,chat,onToggleChat,onApi,voiceControls,voiceSubtitle,voicePresentation,voiceClient,playback,stageUi={},classic=true,photoRequest,galgame=false}){
  const group=activeCompanionGroup(state),[text,setText]=useState(''),[bindings,setBindings]=useState([]),[busy,setBusy]=useState(false),[error,setError]=useState(''),[photoOpen,setPhotoOpen]=useState(false),[voiceDraft,setVoiceDraft]=useState(false);
- useEffect(()=>{setText('');setBindings([]);setError('');setVoiceDraft(false);setPhotoOpen(false);},[group?.id]);
+ // Reset and subscribe in the same commit. A queued draft can be delivered
+ // the moment the new conversation's editor appears, before passive effects.
+ useLayoutEffect(()=>{setText('');setBindings([]);setError('');setVoiceDraft(false);setPhotoOpen(false);},[group?.id]);
  useEffect(()=>{if(photoRequest?.groupId===group?.id&&photoRequest?.nonce)setPhotoOpen(true);},[photoRequest]);
- useEffect(()=>{const append=event=>{if(event.detail?.scope?.conversationId!==group?.id)return;setVoiceDraft(true);setText(old=>old+(old&&event.detail.text?'\n':'')+event.detail.text);};window.addEventListener('ai-buddy:voice-draft',append);return()=>window.removeEventListener('ai-buddy:voice-draft',append);},[group?.id]);
+ useLayoutEffect(()=>{const append=event=>{if(!group?.id||event.detail?.scope?.conversationId!==group.id)return;setVoiceDraft(true);setText(old=>old+(old&&event.detail.text?'\n':'')+event.detail.text);};window.addEventListener('ai-buddy:voice-draft',append);return()=>window.removeEventListener('ai-buddy:voice-draft',append);},[group?.id]);
  const operationRef=useRef(null),requestRef=useRef(request),r95Client=useRef(null);requestRef.current=request;if(!r95Client.current)r95Client.current=createR95ActionClient((...args)=>requestRef.current(...args));
  const inputActive=useRef(false),inputScope=useRef(state?.r95?.scope);inputScope.current=state?.r95?.scope;
  const setInputActive=active=>{if(!inputScope.current||inputActive.current===active)return;inputActive.current=active;void r95Client.current('input',{active,scope:inputScope.current}).catch(e=>setError(e.message));};

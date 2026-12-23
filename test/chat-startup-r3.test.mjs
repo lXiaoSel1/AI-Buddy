@@ -8,11 +8,12 @@ import {DEFAULT_PREFERENCES,normalizePreferences,validatePreferencesPatch} from 
 import {createSnapshotStorage,readJson} from '../src/storage.mjs';
 import {ModelRouter} from '../src/model-router.mjs';
 import {createChatPreferences} from '../src/chat-preferences.mjs';
+import {closePluginServices,closeAppServices,shutdownFailureDetail,recoverAppShutdown} from '../src/plugin-shutdown.mjs';
 
 const main=await readFile(new URL('../src/main.mjs',import.meta.url),'utf8');
 const startup=main.slice(main.indexOf('  const firstPreferences='),main.indexOf('  // Resolve the saved/manual'));
 const setters=main.slice(main.indexOf('function setPreferences('),main.indexOf('function applyChrome('));
-const shutdown=main.slice(main.indexOf('async function shutdown('),main.indexOf("app.on('before-quit'"));
+const shutdown=main.slice(main.indexOf('function shutdown('),main.indexOf("app.on('before-quit'"));
 const saving=main.slice(main.includes('function serializeSettings(')?main.indexOf('function serializeSettings('):main.indexOf('async function saveSettings('),main.indexOf('function settingsView('));
 const petVisibility=main.slice(main.indexOf('async function syncPetVisibility('),main.indexOf('function setPreferences('));
 const crypto={isEncryptionAvailable:()=>true,encryptString:value=>Buffer.from(value),decryptString:value=>value.toString()};
@@ -164,11 +165,20 @@ test('shutdown drains an accepted setting before closing the runtime and retains
  let release,entered;const held=new Promise(resolve=>{release=resolve;}),started=new Promise(resolve=>{entered=resolve;}),write=f.persistence.write;
  f.persistence.write=async next=>{entered();await held;return write(next);};
  const noop=()=>{};Object.assign(f.context,{updateReservation:{committed:()=>false},dailyCgScheduler:null,rewardTail:Promise.resolve(),agents:null,pluginEmbed:null,plugins:null,pluginUsage:null,petDiagnostics:null,dataImport:null,buttonObserver:null,trajectoryWindow:null,quotas:null,cg:null,game:null,workSourceRegistry:null,appUpdates:null,control:{close:noop},closePetFullscreen:noop,applyPetVisibility:noop,syncPetFullscreenObserver:noop,dialog:{showMessageBox:async()=>({response:2})}});
+ const stages=new Set();
+ Object.assign(f.context,{dataRoot:f.dataRoot,shutdownInFlight:null,shutdownRecoveryFailed:false,closedServiceSteps:stages,
+   closePluginServices,closeAppServices,shutdownFailureDetail,recoverAppShutdown,t:message=>message,voiceHost:null,pluginClientStateOff:null,network:null,
+   monitorProfile:{cancel:noop},mainProfile:{cancel:noop},lifeImageValidator:{close:noop},apiUsageJournal:{drain:noop},drainModelConnectionTests:noop,
+   deferredSaves:{flushSyncAll:noop,flushAll:noop,stop:noop}});
  let exited=false;f.context.app.exit=()=>{exited=true;};vm.runInContext(shutdown,f.context);
  const saving=f.context.setPreferences({chatEnabled:true});await started;const closing=f.context.shutdown();
+ assert.equal(f.context.shutdown(),closing,'concurrent requests share a single shutdown');
  await new Promise(resolve=>setImmediate(resolve));assert.equal(exited,false);
+ assert.ok(!stages.has('settings')&&!stages.has('provider'));
  release();await saving;await closing;
  assert.equal(exited,true);assert.equal(f.provider.enabled,false);
+ assert.ok(stages.has('settings')&&stages.has('settings-write')&&stages.has('provider'));
+ assert.ok(!f.events.some(event=>event.type==='shutdown-blocked'));
  assert.equal((await readJson(createSnapshotStorage(join(f.dataRoot,'settings.json')),null)).preferences.chatEnabled,true);
  assert.deepEqual(f.requests,[]);
 });

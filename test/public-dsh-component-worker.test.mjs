@@ -1,12 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
-import {mkdtemp,rm} from 'node:fs/promises';
+import {mkdtemp,rm,mkdir,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createManagedDshComponentManager} from '../src/dsh-platform/component-task-manager.mjs';
 import {DSH_PUBLIC_COMPONENT} from '../src/dsh-platform/component-download.mjs';
 async function root(t){const path=await mkdtemp(join(tmpdir(),'dsh-worker-'));t.after(()=>rm(path,{recursive:true,force:true}));return path;}
+test('a restart reports only the pinned interrupted download, without installing or declaring it ready',async t=>{
+ const destinationRoot=await root(t),folder=join(destinationRoot,'downloads');
+ await mkdir(folder);
+ await writeFile(join(folder,'unrelated.tgz.partial'),'unexpected');
+ const first=createManagedDshComponentManager({destinationRoot});
+ try{assert.equal((await first.status()).installation.state,'idle');}finally{await first.close();}
+ await writeFile(join(folder,DSH_PUBLIC_COMPONENT.sha256+'.tgz.partial'),'partial');
+ const next=createManagedDshComponentManager({destinationRoot});t.after(()=>next.close());
+ const result=await next.status();
+ assert.equal(result.state,'missing');assert.equal(next.installing(),false);
+ assert.deepEqual(result.installation,{state:'interrupted',phase:'interrupted',receivedBytes:7,totalBytes:DSH_PUBLIC_COMPONENT.bytes});
+});
 function workers({holdStatus=false}={}){const entries=[];return {entries,factory:(path,{workerData})=>{const worker=new EventEmitter(),entry={worker,path,workerData,closed:false,posted:[]};entries.push(entry);worker.postMessage=row=>{entry.posted.push(row);if(row.type==='cancel')queueMicrotask(()=>entry.finish({code:'ABORT_ERR',message:'Component installation cancelled'}));else if(row.type==='busy-result')entry.busy=row.busy;};entry.finish=(error,value)=>{if(entry.closed)return;entry.closed=true;worker.emit('message',error?{type:'error',error}:{type:'result',value:value??{state:'ready',runtimeLockPath:'/fixture/runtime-lock.json'}});worker.emit('exit',0);};queueMicrotask(()=>{if(workerData.kind==='status'){if(!holdStatus)entry.finish(null,{state:'missing'});}else{worker.emit('message',{type:'progress',value:{phase:'downloading',receivedBytes:10,totalBytes:198580207}});worker.emit('message',{type:'busy',id:1});}});return worker;}};}
 test('status starts one real owned verification worker and later polling uses its snapshot',async t=>{
   const destinationRoot=await root(t),manager=createManagedDshComponentManager({destinationRoot});t.after(()=>manager.close());const [first,second]=await Promise.all([manager.status(),manager.status()]);assert.equal(first.state,'missing');assert.deepEqual(second,first);assert.deepEqual(await manager.status(),first);assert.deepEqual(await manager.close(),{closed:true});

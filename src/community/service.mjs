@@ -146,7 +146,15 @@ export async function createCommunityService({root, dataRoot, legacyManager, dsh
       catalogs.set(sourceId, catalog); if (reviewIndex) reviews.set(sourceId, reviewIndex); else reviews.delete(sourceId); errors.delete(sourceId);
       if (persist) { cache.sources[sourceId] = {url: url ?? prior?.url ?? null, reviewUrl: reviewUrl ?? prior?.reviewUrl ?? null, envelope: incoming, reviewEnvelope: reviewSaved, cachedAt: new Date(now()).toISOString(), watermark: {generatedAt: catalog.generatedAt, digest: catalog.verified.payloadSha256}}; persistCache(); }
       update(); return snapshot();
-    } catch (cause) { if (recordError && !(envelope && cause.code === 'COMMUNITY_OFFICIAL_LOCAL_CATALOG')) { errors.set(sourceId, publicFailure(cause)); update(); } throw cause; }
+    } catch (cause) {
+      // An owned cancellation can be wrapped as a transport failure while
+      // awaiting headers or reading a body. Surface the original lifecycle reason.
+      const failure = controller.signal.aborted ? controller.signal.reason : cause;
+      if (recordError && !(envelope && failure.code === 'COMMUNITY_OFFICIAL_LOCAL_CATALOG')) {
+        errors.set(sourceId, publicFailure(failure)); update();
+      }
+      throw failure;
+    }
     finally { metadataRequests.delete(controller); }
   }
   // Opening the center discovers the fixed official endpoint once per source generation. Explicit refresh can retry.
@@ -245,8 +253,12 @@ export async function createCommunityService({root, dataRoot, legacyManager, dsh
       }
     } else if (work.backend === 'dsh') {
       const appVersion = legacyManager.snapshot().appVersion;
-      let runtimeVersion = nativeState.version;
-      if (!version && backends.supports('dsh', 'probe')) {
+      // A combined Bili plan may be the first installation of the runtime.
+      // Select against the host pin here. nativeInstallPlan still probes the
+      // actual runtime after dependency preparation and before package access.
+      const combined = hostDependencies && work.packageName === '@ai-buddy/bilibili-companion';
+      let runtimeVersion = combined ? hostDependencies.runtimeVersion ?? nativeState.version : nativeState.version;
+      if (!combined && !version && backends.supports('dsh', 'probe')) {
         const runtime = await backends.invoke('dsh', 'probe'); nativeState = safeNativeResult(runtime); runtimeVersion = runtime.version;
       }
       for (const release of releases) {

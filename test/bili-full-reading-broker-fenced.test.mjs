@@ -17,7 +17,7 @@ import {createModelSubmission} from '../src/model-submission.mjs';
 import {runR95Model} from '../src/r95-model-request.mjs';
 
 const png=Buffer.alloc(80);Buffer.from([137,80,78,71,13,10,26,10]).copy(png);png.writeUInt32BE(1009,16);png.writeUInt32BE(620,20);
-async function fixture(t,{summaryWithEarlierEvidence=false,ordinaryFinal=false,aggregateRejected=false,official=false,notSent=false,unknown=false}={}){
+async function fixture(t,{summaryWithEarlierEvidence=false,badEvidence=false,extraMetadata=false,legacyEmptyNotes=false,ordinaryFinal=false,aggregateRejected=false,official=false,notSent=false,unknown=false}={}){
  const dataRoot=mkdtempSync(join(tmpdir(),'bili-fenced-broker-')),directory=join(dataRoot,'vision'),readingId='reading',identity={pluginId:'fenced-recovery-fixture',packageName:'@ai-buddy/bilibili-companion',exactVersion:'2.0.0',sourceDigest:'a'.repeat(64)};
  const account={ref:'account',accountId:'42',generation:1,enabled:true},model={id:'model',kind:'custom',protocol:'responses',model:'vision',models:[{id:'vision',inputModalities:['text','image']}]},state={lifeId:'life',calls:0};
  const media=async()=>{};media.fullSampling=async args=>{for(const sheet of args.sheets){args.signal?.throwIfAborted();await args.onSheet({...sheet,frames:sheet.frames.map(f=>({...f,decodedPTS:f.time+.001})),png});if(args.stopAfterSheets)break;}return {audio:'unavailable',transcript:[]};};
@@ -49,8 +49,11 @@ async function fixture(t,{summaryWithEarlierEvidence=false,ordinaryFinal=false,a
   ignored=understanding.evidenceRefs[0];await request();batch=await full.read({scope,readingId});assert.equal(batch.finalSummary,true);
   understanding.evidenceRefs=batch.material.items.map(item=>item.id);
   if(summaryWithEarlierEvidence)understanding.evidenceRefs.push(ignored);
+  if(legacyEmptyNotes)understanding.notes='';
   if(aggregateRejected)understanding.notes='Observed detail. '.repeat(600);
  }
+ if(badEvidence)understanding.evidenceRefs=['fabricated'];
+ if(extraMetadata)understanding.confidence=.98;
  let fresh;
  if(notSent)await assert.rejects(request(),{code:'SOCIAL_MODEL_NOT_SUBMITTED'});
  else if(unknown)await assert.rejects(request(),/provider outcome unknown/);
@@ -74,7 +77,7 @@ async function fixture(t,{summaryWithEarlierEvidence=false,ordinaryFinal=false,a
   await manage('continue',{confirmed:true,planHash:plan.planHash});
   const next=await broker.handlers['social.context.read']({identity,payload:{purpose:'bilibili-activity',characterId:'character',modelConnectionRef:'model'},context:{authority:{kind:'app',action:'reading.continue'}},check:async()=>{}});
   const nextCall=async(method,p)=>{const payload={...p,contextToken:next.contextToken},context=await broker.contextProvider({identity,method,payload});return broker.handlers[method]({identity,context,payload,check:async()=>{}});};
-  const nextLease=await nextCall('activity.lease',{activityId:'continue:'+readingId});
+  const nextLease=await nextCall('activity.lease',{activityId:'continue:'+readingId+':'+(state.attempt=(state.attempt??0)+1)});
   try{return await nextCall('connections.request',{...nextLease,operation:'video.fullReading.read',parameters:{readingId}});}
   finally{await nextCall('activity.finish',{...nextLease,status:'completed'});}
  };
@@ -100,8 +103,28 @@ async function fixture(t,{summaryWithEarlierEvidence=false,ordinaryFinal=false,a
   finally{db.close();}
  };
  const onAppendBridgeContext=fn=>{state.onAppendBridgeContext=fn;};
- return {state,account,activation,audit,changeGrant,dropOriginalGrant,onAppendBridgeContext,continueReading,full,store,owner,batch,understanding,fresh,ignored,append,appendWithOriginalToken,appendResumed,entry:structuredClone(entry),original,immutable,get,restart:async()=>{await broker.close();broker=createSocialPluginBroker(options);}};
+ return {state,account,activation,audit,manage,changeGrant,dropOriginalGrant,onAppendBridgeContext,continueReading,full,store,owner,batch,understanding,fresh,ignored,append,appendWithOriginalToken,appendResumed,entry:structuredClone(entry),original,immutable,get,restart:async()=>{await broker.close();broker=createSocialPluginBroker(options);}};
 }
+
+test('F2 legacy processed summary can append after restart without replay, but an unaccepted response cannot',async t=>{
+ const f=await fixture(t,{ordinaryFinal:true,legacyEmptyNotes:true});
+ // New admissions reject empty notes. Recreate only the old processed
+ // checkpoint, leaving the provider response and the journal untouched.
+ const current=await f.get();
+ assert.equal(current.phase,'paused');assert.equal(current.finalProcessed,false);
+ await assert.rejects(f.append(f.understanding.summary),{code:'BILI_FULL_COVERAGE_INCOMPLETE'});
+ const reading=f.store.load(f.owner.readingId),entry=reading.batches.at(-1);
+ assert.equal(entry.finalSummary,true);assert.equal(entry.processed,false);
+ entry.processed=true;entry.aggregationAccepted=true;
+ Object.assign(reading,{phase:'completed',finalBatchId:entry.batchId,completedAt:entry.finishedAt,modelReason:null});
+ f.store.save(reading);
+ await f.restart();
+ const view=await f.get();
+ assert.equal(view.finalProcessed,true);assert.equal(view.retryBatch,undefined);
+ assert.equal((await f.appendResumed(f.understanding.summary)).recorded,true);
+ assert.deepEqual(f.state.experience.evidenceRefs,f.understanding.evidenceRefs);
+ assert.equal(f.state.calls,2);assert.deepEqual(f.immutable(),f.original);
+});
 
 test('B2 broker recovers a paid final summary through reading.get and uses only current evidence',async t=>{
  const f=await fixture(t,{summaryWithEarlierEvidence:true}),callsBefore=f.state.calls;
@@ -310,4 +333,52 @@ test('B3 a regular paid final without an evidence projection can commit across g
  assert.equal(second.duplicate,true);
  assert.equal(second.eventId,first.eventId);
  assert.equal(f.state.calls,callsBefore);
+});
+
+test('F2 broker projects accepted fields and can verify the exact historical response without replay',async t=>{
+ const f=await fixture(t,{extraMetadata:true});
+ const {confidence,...expected}=f.understanding;
+ assert.deepEqual(f.fresh.understanding,expected);
+ const recovered=await f.get(),receipt=recovered.recoveredResults[0];
+ assert.equal(recovered.calls[0].processed,true);
+ assert.equal(receipt.result.text,f.state.responseText);
+ assert.deepEqual(receipt.understanding,expected);
+ assert.deepEqual(f.immutable(),f.original);
+ assert.equal(f.state.calls,1);
+});
+
+test('F2 authorizes just one new batch for a known rejected payment via explicit management confirmation',async t=>{
+ const f=await fixture(t,{badEvidence:true}),view=await f.get();
+ assert.equal(view.progress.completed,0);
+ assert.equal(view.calls[0].processed,false);
+ const retryBatch={stepId:f.entry.batchId,inputHash:f.entry.inputHash,providerRequestId:f.entry.providerRequestId,revision:view.revision};
+ assert.deepEqual(view.retryBatch,retryBatch);
+ const payload={confirmed:true,planHash:view.planHash,retryBatch};
+ await assert.rejects(f.manage('continue',{...payload,confirmed:false}),{code:'TRUSTED_UI_PRINCIPAL_REQUIRED'});
+ for(const change of [{stepId:'other'},{providerRequestId:'other'},{inputHash:'other'},{revision:0}]){
+  await assert.rejects(f.manage('continue',{...payload,retryBatch:{...retryBatch,...change}}),{code:'BILI_CONTROL_STALE'});
+ }
+ assert.equal(f.state.calls,1);
+ const consent=await f.manage('continue',payload);
+ assert.deepEqual(consent.approvedRetry,retryBatch);
+ assert.equal(consent.progress.completed,0);
+ await assert.rejects(f.manage('continue',payload),{code:'BILI_CONTROL_STALE'});
+ await f.restart();
+ const retry=await f.continueReading();
+ assert.notEqual(retry.batchId,f.entry.batchId);
+ assert.deepEqual(retry.material,f.batch.material);
+ // Merely fetching an approved replacement is not a paid submission.
+ await f.restart();
+ const waiting=await f.get();
+ assert.deepEqual(waiting.approvedRetry,retryBatch);
+ assert.equal((await f.continueReading()).batchId,retry.batchId);
+ assert.deepEqual(f.immutable(),f.original);
+ assert.equal(f.state.calls,1,'approval alone must not submit a model');
+});
+
+test('F2 does not offer or accept a retry for an unknown provider outcome',async t=>{
+ const f=await fixture(t,{unknown:true}),view=await f.get();
+ assert.equal(view.retryBatch,undefined);
+ await assert.rejects(f.manage('continue',{confirmed:true,planHash:view.planHash,retryBatch:{stepId:f.entry.batchId,revision:view.revision}}),{code:'BILI_CONTROL_STALE'});
+ assert.equal(f.state.calls,1);
 });

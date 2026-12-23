@@ -5,13 +5,27 @@ const MIME=new Set(['image/png','image/jpeg','image/webp']);
 const scopeKeys=['pluginId','characterId','personaId','lifeId','operationId','sessionId','accountBindingId','bindingGeneration'];
 const scopeOf=s=>JSON.stringify(scopeKeys.map(k=>s?.[k]??null));
 const tickets=new Map();
+// Use the same per-frame reserve for preflight and the outgoing request.
+export function imageBudgetForMessages(messages) {
+  let imageCount = 0;
+  const textMessages = messages.map(message => {
+    if (!Array.isArray(message.content)) return message;
+    const content = message.content.filter(part => part?.type !== 'image');
+    if (content.length === message.content.length) return message;
+    imageCount += message.content.length - content.length;
+    return {...message, content};
+  });
+  return {textMessages, imageTokens: imageCount * 8192};
+}
+
 export function imagePart({mimeType,bytes}){
  if(!MIME.has(mimeType)||!(Buffer.isBuffer(bytes)||bytes instanceof Uint8Array)||!bytes.length||bytes.length>4*1024*1024)throw fail('MODEL_IMAGE_INVALID');
  const b=Buffer.from(bytes);if(mimeType==='image/png'&&!b.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))||mimeType==='image/jpeg'&&!(b[0]===255&&b[1]===216&&b[2]===255)||mimeType==='image/webp'&&!(b.subarray(0,4).toString()==='RIFF'&&b.subarray(8,12).toString()==='WEBP'))throw fail('MODEL_IMAGE_INVALID');
  return {type:'image',mimeType,data:b.toString('base64')};
 }
 export function checkedImagePart(part){
- if(!part||part.type!=='image'||!MIME.has(part.mimeType)||typeof part.data!=='string'||part.data.length>6*1024*1024||! /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(part.data))throw fail('MODEL_IMAGE_INVALID');
+ if(!part||part.type!=='image'||!MIME.has(part.mimeType)||typeof part.data!=='string'||part.data.length>6*1024*1024)throw fail('MODEL_IMAGE_INVALID');
+ // The canonical re-encoding below rejects invalid characters and padding at any allowed frame size.
  const value=imagePart({mimeType:part.mimeType,bytes:Buffer.from(part.data,'base64')});if(value.data!==part.data)throw fail('MODEL_IMAGE_INVALID');return value;
 }
 export function checkedImages(parts){

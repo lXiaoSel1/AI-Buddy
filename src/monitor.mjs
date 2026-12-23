@@ -24,6 +24,8 @@ export class LocalMonitor {
     this.setRefreshInterval(refreshIntervalMs);
   }
   start() {return this.starting??=this.initialize();}
+  // Stop reading at once (shutdown during the first history read). close() still persists and releases.
+  stop() { this.closed=true; clearInterval(this.timer); clearTimeout(this.debounce); }
   async initialize() {
     const started=performance.now();
     if(this.repository){

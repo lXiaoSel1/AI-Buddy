@@ -119,7 +119,10 @@ test('Python output target checks keep reads and copies inside the chosen output
 });
 for(const fps of[30,60])test('release gate: actual accepted '+fps+'fps package/index inputs pass explicit version split', {skip:!process.env['AI_BUDDY_DISTRIBUTION_MEDIA'+fps]},()=>{
  const resources=process.env['AI_BUDDY_DISTRIBUTION_MEDIA'+fps],inventory=loadPublicAssetInventory(repo),assets=inventory.editions.find(e=>e.fps===fps),legacyLockPath=path.join(repo,'scripts/media-baselines/r192-r5.json');
- assert.equal(read(path.join(resources,'package.json')).version,'2.0.3');assert.equal(read(path.join(resources,'assets/install-resource-index.json')).appVersion,'2.0.3');
+ const pkg=read(path.join(resources,'package.json'));
+ assert.equal(pkg.version,APPLICATION_VERSION);assert.equal(pkg.animationProfile,fps+'fps');
+ assert.equal(inventory.applicationVersion,APPLICATION_VERSION);assert.equal(read(path.join(resources,'assets/install-resource-index.json')).appVersion,APPLICATION_VERSION);
  assert.throws(()=>validateMediaBuild({resources,legacyLockPath}),/application version differs/);
- const proof=validateMediaBuild({resources,legacyLockPath,...versions,approvedMedia:inventory,assetInventory:assets.assets,sourceAssets:inventory.sourceAssets});assert.equal(proof.videos,264);assert.equal(proof.resources,4543);assert.equal(proof.mode,'optimized-public');
+ const proof=validateMediaBuild({resources,legacyLockPath,...versions,approvedMedia:inventory,assetInventory:assets.assets,sourceAssets:inventory.sourceAssets});
+ assert.equal(proof.fps,fps);assert.equal(proof.videos,264);assert.equal(proof.resources,4676);assert.equal(proof.resources,assets.assets.length);assert.equal(proof.mode,'optimized-public');
 });

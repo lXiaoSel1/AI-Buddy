@@ -30,5 +30,9 @@ test('community installation plans accept host and DSH later prereleases while p
     const plan = await f.service.action({action: 'dsh-plan', sourceId: f.pub.source.sourceId, id: 'test.tools'});
     assert.equal(plan.packageRef.compatibility.dsh, '>=0.2.1-rc.3', runtime);
   }
-  for (runtime of ['0.2.0', '0.2.1-rc.2']) await assert.rejects(f.service.action({action: 'dsh-plan', sourceId: f.pub.source.sourceId, id: 'test.tools'}), {code: 'PLUGIN_INCOMPATIBLE'});
+  for (runtime of ['0.2.0', '0.2.1-rc.2']) {
+    const request = {action: 'dsh-plan', sourceId: f.pub.source.sourceId, id: 'test.tools'};
+    await assert.rejects(f.service.action(request), {code: 'COMMUNITY_NO_COMPATIBLE_RELEASE'});
+    await assert.rejects(f.service.action({...request, version: '1.0.0'}), {code: 'PLUGIN_INCOMPATIBLE'});
+  }
 });

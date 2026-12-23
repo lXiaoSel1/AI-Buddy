@@ -97,13 +97,38 @@ function modelBudget(raw={}){
  return {connectionRef:raw.connectionRef,modelFingerprint:String(raw.modelFingerprint??''),modelId:String(raw.modelId??raw.model??''),protocol:String(raw.protocol??''),label:String(raw.label??raw.connectionRef).slice(0,500),contextTokens,imageTokens,maxImages,maxTextChars,maxImagePixels,maxInputBytes:positive(raw.maxInputBytes,12*1024*1024)};
 }
 const pngHeader=Buffer.from([137,80,78,71,13,10,26,10]);
-export function parseFullReadingUnderstanding(result){
+function rawFullReadingUnderstanding(result){
  if(result?.understanding!=null)return result.understanding;if(typeof result?.text!=='string')return;
  return parseModelResponseObject(result.text)??undefined;
 }
-export function validFullReadingUnderstanding(value,ids){
+// Keep the model receipt intact. Only non-evidentiary fields are optional.
+// Never infer completion, fill in observations, or drop an unverified citation.
+function normalizeFullReading(value){
+ if(!value||typeof value!=='object'||Array.isArray(value))return value;
+ const clean={...value};
+ for(const field of ['confidence','language','title','description','timestamps','duration','metadata'])delete clean[field];
+ if(!Object.hasOwn(clean,'shareWorthy'))clean.shareWorthy=false;
+ if(!Object.hasOwn(clean,'commentWorthy'))clean.commentWorthy=false;
+ if(!Object.hasOwn(clean,'shareText')&&clean.shareWorthy===false)clean.shareText='';
+ if(!Object.hasOwn(clean,'interestTags'))clean.interestTags=[];
+ const tags=clean.interestTags;
+ if(Array.isArray(tags)&&tags.length>5&&tags.every(tag=>typeof tag==='string'&&tag.length<=100))clean.interestTags=tags.slice(0,5);
+ return clean;
+}
+export function parseFullReadingUnderstanding(result){
+ return normalizeFullReading(rawFullReadingUnderstanding(result));
+}
+export function normalizedFullReadingResponse(result){
+ const raw=rawFullReadingUnderstanding(result);
+ return raw!=null&&JSON.stringify(raw)!==JSON.stringify(normalizeFullReading(raw));
+}
+export function validFullReadingUnderstanding(value,ids,{processed=false}={}){
  const keys=['summary','notes','evidenceRefs','completedMaterial','shareWorthy','shareText','interestTags','commentWorthy'];
- return !!(value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).every(k=>keys.includes(k))&&typeof value.summary==='string'&&value.summary.length<=10000&&typeof value.notes==='string'&&value.notes.length<=100000&&typeof value.shareText==='string'&&value.shareText.length<=3000&&['completedMaterial','shareWorthy','commentWorthy'].every(k=>typeof value[k]==='boolean')&&Array.isArray(value.evidenceRefs)&&value.evidenceRefs.length>0&&value.evidenceRefs.length<=ids.size&&value.evidenceRefs.every(id=>typeof id==='string'&&ids.has(id))&&Array.isArray(value.interestTags)&&value.interestTags.length<=5&&value.interestTags.every(tag=>typeof tag==='string'&&tag.length<=100));
+ return !!(value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).every(k=>keys.includes(k))&&typeof value.summary==='string'&&value.summary.length<=10000&&typeof value.notes==='string'&&value.notes.length<=100000&&typeof value.shareText==='string'&&value.shareText.length<=3000&&['completedMaterial','shareWorthy','commentWorthy'].every(k=>typeof value[k]==='boolean')&&Array.isArray(value.evidenceRefs)&&value.evidenceRefs.length>0&&value.evidenceRefs.length<=ids.size&&value.evidenceRefs.every(id=>typeof id==='string'&&ids.has(id))&&
+  // A durable processed batch predates admission hardening. Reading its
+  // receipt must not change coverage or demand a second payment.
+  (processed||value.summary.trim().length>0&&value.notes.trim().length>0&&new Set(value.evidenceRefs).size===value.evidenceRefs.length)&&
+  Array.isArray(value.interestTags)&&value.interestTags.length<=5&&value.interestTags.every(tag=>typeof tag==='string'&&tag.length<=100));
 }
 export function createBiliFullReading({directory,acquireMedia,now=Date.now,storageBytes=2*1024*1024*1024,onStorageWrite=()=>{},onSummaryEvidenceIgnored=()=>{}}={}){
  ensure(isAbsolute(directory??''),'BILI_FULL_DIRECTORY_REQUIRED');const root=join(directory,'full-v1'),records=join(root,'readings'),images=join(root,'images');mkdirSync(records,{recursive:true});mkdirSync(images,{recursive:true});
@@ -120,6 +145,28 @@ export function createBiliFullReading({directory,acquireMedia,now=Date.now,stora
  const frameRows=asset=>asset?.frameMapRef?disk.get('frame-map',asset.frameMapRef).frames:[];
  const noteText=node=>disk.get('note',node.textRef).text;
  const noteNode=(text,metadata)=>({...metadata,textRef:disk.put('note',{text}),characters:text.length});
+ // A single failed receipt remains invalid forever after its replacement is
+ // authorized. It cannot be counted later by replaying an old journal result.
+ const unresolved=b=>b.status==='completed'&&b.processed===false&&!b.retryApproval;
+ function retryForAccount({confirmed,planHash,retryBatch,...owner}){
+  const r=account(owner),batch=r.batches.at(-1);
+  ensure(confirmed===true&&r.confirmed===true&&planHash===r.planHash,'BILI_FULL_PLAN_CONFIRMATION_REQUIRED');
+  ensure(r.phase==='paused'&&r.revision===retryBatch?.revision&&batch&&unresolved(batch)&&
+   batch.batchId===retryBatch.stepId&&batch.providerRequestId===retryBatch.providerRequestId&&batch.inputHash===retryBatch.inputHash&&
+   r.batches.every(b=>b===batch||!unresolved(b)&&!['submitted','unknown'].includes(b.status)),'BILI_CONTROL_STALE');
+  const request=boundRequest(r,batch),receipt=boundReceipt(r,batch);
+  const checked=inspectUnderstanding(r,batch,request,receipt.result);
+  ensure(!(checked.schemaValid&&checked.understanding.completedMaterial===true),'BILI_CONTROL_STALE');
+  // Reuse the exact rejected material. Only its paid submission identity changes.
+  const next=copy(request.batch);
+  next.batchId=next.stepKind+'-'+r.batches.length+'-'+fullReadingHash(next.unitIds).slice(0,16);
+  next.inputHash=batchInput(next);
+  const approvedRetry={stepId:batch.batchId,inputHash:batch.inputHash,providerRequestId:batch.providerRequestId,revision:r.revision};
+  batch.retryApproval={...approvedRetry,approvedAt:now(),replacement:next.batchId};
+  r.lastBatch=next;
+  save(r);
+  return {...dto(r),approvedRetry};
+ }
  const dto=r=>{const coverage=fullReadingCoverage(r),first=r.sheets.find(s=>r.assets[s.id]),last=r.lastBatch?.visualMaterialRefs?.[0],sheet=(last?r.sheets.find(s=>r.assets[s.id]?.ref===last):null)??first,currentFrames=sheet?frameRows(r.assets[sheet.id]):[];return {readingMode:'full-v1',readingId:r.readingId,revision:r.revision??0,finalBatchId:r.finalBatchId??null,finalProcessed:!!r.batches.find(b=>b.batchId===r.finalBatchId&&b.status==='completed'&&b.processed===true),finalProviderRequestId:r.finalBatchId?r.batches.find(b=>b.batchId===r.finalBatchId)?.providerRequestId??null:null,videoId:r.video.videoId,currentCid:r.video.cid,phase:r.phase,planHash:r.planHash,config:r.config,parts:r.parts,availableParts:r.availableParts??r.parts,model:r.model,frameCount:r.sheets.reduce((n,s)=>n+s.frames.length,0),sheetCount:r.sheets.length,windowCount:r.parts.reduce((n,p)=>n+Math.ceil(ticks(p.duration)/ticks(r.config.windowSeconds)),0),cueCount:r.cues.length,textCharacters:r.cues.reduce((n,c)=>n+c.text.length,0),estimatedCalls:r.estimatedCalls,confirmed:r.confirmed===true,progress:{completed:coverage.images.completed+coverage.cues.completed,total:coverage.images.total+coverage.cues.total},coverage,subtitleNotices:r.subtitleNotices??[],sheetRef:sheet?(r.assets[sheet.id]?.ref??null):null,cells:sheet?sheet.frames.map(f=>({index:f.index,start:f.time,end:Math.min(sheet.to,f.time+r.config.sampleSeconds),decodedPTS:currentFrames.find(x=>x.id===f.id)?.decodedPTS})):[],sheets:r.sheets.filter(s=>r.assets[s.id]).map(s=>({sheetRef:r.assets[s.id].ref,cid:s.cid,from:s.from,to:s.to,cells:s.frames.map(f=>({index:f.index,start:f.time,end:Math.min(s.to,f.time+r.config.sampleSeconds)})),slots:12,emptySlots:12-s.frames.length,source:'original-video',kind:'full-window'})),materialMissing:r.materialMissing??[],modelReason:r.modelReason??null,needsReview:r.batches.some(b=>['submitted','unknown'].includes(b.status)),calls:r.batches.map(({batchId,status,stepKind,providerRequestId,processed})=>({stepId:batchId,status,stepKind,providerRequestId,processed:processed===true})),source:'original-video',media:r.media??null};};
  async function guard(signal,check){checkOpen();signal?.throwIfAborted();await check?.();checkOpen();signal?.throwIfAborted();}
  function storeSheet(id,sheet){const r=load(id),planned=r.sheets.find(s=>s.id===sheet.id);ensure(planned&&sheet.frames.length===planned.frames.length&&sheet.frames.every((f,i)=>f.id===planned.frames[i].id&&f.time===planned.frames[i].time&&Number.isFinite(f.decodedPTS)),'BILI_FULL_FRAME_MISMATCH');const bytes=Buffer.from(sheet.png);ensure(bytes.length>=24&&bytes.length<=4*1024*1024&&bytes.subarray(0,8).equals(pngHeader),'BILI_VISION_IMAGE_INVALID');const sha256=fullReadingHash(bytes),dest=join(images,sha256+'.png');if(!existsSync(dest)){ensure(budget.used+bytes.length<=budget.limit,'BILI_FULL_STORAGE_PAUSED');writeFileSync(dest,bytes,{flag:'wx'});budget.used+=bytes.length;r.imageBytes=(r.imageBytes??0)+bytes.length;}r.assets[sheet.id]={ref:'full:'+r.readingId+':'+sheet.id,sha256,bytes:bytes.length,frameMapRef:disk.put('frame-map',{sheetId:sheet.id,frames:sheet.frames})};save(r);notify(id);}
@@ -153,7 +200,7 @@ export function createBiliFullReading({directory,acquireMedia,now=Date.now,stora
   ensure(prior.readingId===r.readingId&&prior.batchId===batch.batchId&&prior.requestHash===batch.requestHash&&prior.providerRequestId===batch.providerRequestId&&prior.finishedAt===batch.finishedAt,'BILI_FULL_SOURCE_MISMATCH');
   return prior;
  }
- function earlierSegmentEvidence(r,batch,pending){
+ function earlierSegmentEvidence(r,batch,pending,admission){
   const done=completedSet(r);
   for(const source of r.batches){
    if(source===batch)break;
@@ -163,7 +210,8 @@ export function createBiliFullReading({directory,acquireMedia,now=Date.now,stora
    if(!notes.length&&!material.length)continue;
    const request=boundRequest(r,source),receipt=boundReceipt(r,source),value=parseFullReadingUnderstanding(receipt.result);
    const ids=new Set(request.batch.material.items.map(item=>item.id));
-   if(!validFullReadingUnderstanding(value,ids)||value.completedMaterial!==true)continue;
+   // Both source and summary must already be processed to use the old schema.
+   if(!validFullReadingUnderstanding(value,ids,admission)||value.completedMaterial!==true)continue;
    for(const id of material)if(ids.has(id))pending.delete(id);
    if(notes.length)for(const {id,text} of sourceNotePieces(r,source.batchId,value)){
     if(!pending.has(id))continue;
@@ -175,11 +223,12 @@ export function createBiliFullReading({directory,acquireMedia,now=Date.now,stora
  }
  function inspectUnderstanding(r,batch,request,result){
   const raw=parseFullReadingUnderstanding(result),ids=new Set(request.batch.material.items.map(item=>item.id));
-  if(validFullReadingUnderstanding(raw,ids))return {understanding:raw,schemaValid:true};
+  const admission={processed:batch.status==='completed'&&batch.processed===true};
+  if(validFullReadingUnderstanding(raw,ids,admission))return {understanding:raw,schemaValid:true};
   if(batch.stepKind!=='summary'||!Array.isArray(raw?.evidenceRefs)||!raw.evidenceRefs.every(id=>typeof id==='string'))return {understanding:raw,schemaValid:false};
   const understanding={...raw,evidenceRefs:raw.evidenceRefs.filter(id=>ids.has(id))};
   const ignoredEvidenceRefs=[...new Set(raw.evidenceRefs.filter(id=>!ids.has(id)))];
-  if(!ignoredEvidenceRefs.length||!validFullReadingUnderstanding(understanding,ids)||!earlierSegmentEvidence(r,batch,new Set(ignoredEvidenceRefs)))return {understanding:raw,schemaValid:false};
+  if(!ignoredEvidenceRefs.length||!validFullReadingUnderstanding(understanding,ids,admission)||!earlierSegmentEvidence(r,batch,new Set(ignoredEvidenceRefs),admission))return {understanding:raw,schemaValid:false};
   return {understanding,schemaValid:true,fullReadingValidation:{rule:summaryEvidenceRule,ignoredEvidenceRefs}};
  }
  function validationBinding(r,batch){return {readingId:r.readingId,scopeHash:r.scopeHash,planHash:r.planHash,batchId:batch.batchId,inputHash:batch.inputHash,requestHash:batch.requestHash,receiptHash:batch.receiptHash,providerRequestId:batch.providerRequestId};}
@@ -211,9 +260,13 @@ export function createBiliFullReading({directory,acquireMedia,now=Date.now,stora
  function finishBatch({scope,readingId,batchId,status,providerRequestId,result,inputHash},{reconcile=false}={}){
     const r=owned(readingId,scope),batch=r.batches.find(b=>b.batchId===batchId);ensure(batch&&['completed','unknown'].includes(status),'BILI_FULL_BATCH_MISMATCH');let request,validation,localReprocess=false;
     if(reconcile){ensure(status==='completed'&&r.phase!=='cancelled'&&typeof inputHash==='string'&&inputHash===batch.inputHash,'BILI_FULL_BATCH_MISMATCH');if(batch.status==='completed'){
-     const prior=boundReceipt(r,batch);ensure(batch.providerRequestId===providerRequestId&&fullReadingHash(prior.result)===fullReadingHash(result),'BILI_VISION_STEP_CONFLICT');if(batch.processed!==false)return dto(r);
+     const prior=boundReceipt(r,batch);ensure(batch.providerRequestId===providerRequestId&&fullReadingHash(prior.result)===fullReadingHash(result),'BILI_VISION_STEP_CONFLICT');if(batch.processed!==false||batch.retryApproval)return dto(r);
      request=boundRequest(r,batch);validation=inspectUnderstanding(r,batch,request,prior.result);
-     if(batch.localReprocess&&(!validation.fullReadingValidation||validation.understanding.completedMaterial!==true||batch.summaryEvidenceReprocess))return dto(r);
+     if(batch.localReprocess){
+      const newlyValid=validation.schemaValid&&validation.understanding.completedMaterial===true&&
+       (validation.fullReadingValidation&&!batch.summaryEvidenceReprocess||normalizedFullReadingResponse(prior.result));
+      if(!newlyValid)return dto(r);
+     }
      localReprocess=true;result=prior.result;
     }else ensure(['submitted','unknown'].includes(batch.status),'BILI_VISION_STEP_CONFLICT');}else if(batch.status!=='submitted'){ensure(batch.status===status,'BILI_VISION_STEP_CONFLICT');return dto(r);}if(status==='completed')ensure(typeof providerRequestId==='string'&&providerRequestId,'BILI_MODEL_RECEIPT_REQUIRED');const cancelled=r.phase==='cancelled',explicitPause=localReprocess&&r.phase==='paused'&&r.modelReason==='BILI_FULL_PAUSED';if(reconcile&&batch.status==='unknown'){batch.priorUnknown={status:batch.status,finishedAt:batch.finishedAt,providerRequestId:batch.providerRequestId};batch.reconciledAt=now();}
     if(localReprocess){const attempt={attemptedAt:now(),priorProcessed:false,priorPhase:r.phase,priorModelReason:r.modelReason??null};batch.localReprocess??=attempt;if(validation.fullReadingValidation&&validation.understanding.completedMaterial===true)batch.summaryEvidenceReprocess={...attempt,rule:summaryEvidenceRule};}else{batch.status=status;batch.providerRequestId=providerRequestId??null;batch.finishedAt=now();
@@ -268,9 +321,11 @@ export function createBiliFullReading({directory,acquireMedia,now=Date.now,stora
   },
   get({scope,readingId}){return dto(owned(readingId,scope));},
   getForAccount(args){return dto(account(args));},
-  confirmForAccount(args){const r=account(args);ensure(args.confirmed===true&&args.planHash===r.planHash,'BILI_FULL_PLAN_CONFIRMATION_REQUIRED');ensure(r.phase!=='cancelled'&&Object.keys(r.assets).length>0,'BILI_FULL_ORIGINAL_UNAVAILABLE');r.confirmed=true;r.confirmedAt??=now();r.phase='reading';r.modelReason=null;save(r);return dto(r);},
+  retryForAccount,
+  confirmForAccount(args){const r=account(args);ensure(args.confirmed===true&&args.planHash===r.planHash,'BILI_FULL_PLAN_CONFIRMATION_REQUIRED');ensure(r.phase!=='cancelled'&&Object.keys(r.assets).length>0,'BILI_FULL_ORIGINAL_UNAVAILABLE');if(r.confirmed&&r.batches.at(-1)?.processed===false&&r.batches.at(-1).status==='completed')return dto(r);
+   r.confirmed=true;r.confirmedAt??=now();r.phase='reading';r.modelReason=null;save(r);return dto(r);},
   async read({scope,readingId,shrink=false,signal,check}){
-   await guard(signal,check);let r=owned(readingId,scope);ensure(r.confirmed,'BILI_FULL_PLAN_CONFIRMATION_REQUIRED');ensure(r.phase!=='cancelled','BILI_VISION_STOPPED');ensure(r.phase!=='completed','BILI_FULL_ALREADY_COMPLETED');ensure(!r.batches.some(b=>['submitted','unknown'].includes(b.status)),'BILI_VISION_UNCERTAIN');ensure(!r.batches.some(b=>b.status==='completed'&&b.processed===false),'BILI_FULL_MATERIAL_NOT_COMPLETED');
+   await guard(signal,check);let r=owned(readingId,scope);ensure(r.confirmed,'BILI_FULL_PLAN_CONFIRMATION_REQUIRED');ensure(r.phase!=='cancelled','BILI_VISION_STOPPED');ensure(r.phase!=='completed','BILI_FULL_ALREADY_COMPLETED');ensure(!r.batches.some(b=>['submitted','unknown'].includes(b.status)),'BILI_VISION_UNCERTAIN');ensure(!r.batches.some(unresolved),'BILI_FULL_MATERIAL_NOT_COMPLETED');
    ensure(!r.batches.some(b=>b.aggregationAccepted===false),'BILI_FULL_SUMMARY_NO_PROGRESS');upgradeSummary(r);
     if(shrink){ensure(!r.batches.some(b=>['submitted','unknown'].includes(b.status)),'BILI_VISION_UNCERTAIN');r.batchImageLimit=Math.max(1,Math.floor((r.batchImageLimit??r.model.maxImages)/2));r.lastBatch=null;const done=completedSet(r);r.textBudget=Math.max(256,Math.floor(r.textBudget/2));r.pageBudgets=[...(r.pageBudgets??[]),r.textBudget];r.units=fullReadingUnits(r,{completedUnitIds:r.completedUnitIds,pageBudgets:[r.textBudget]});save(r);}
    if(r.lastBatch&&r.batches.some(b=>b.batchId===r.lastBatch.batchId&&b.status==='completed'))r.lastBatch=null;
@@ -279,12 +334,18 @@ export function createBiliFullReading({directory,acquireMedia,now=Date.now,stora
     for(;;){r=owned(readingId,scope);await guard(signal,check);const ready=b.unitIds.filter(id=>r.sheets.some(s=>s.id===id)).every(id=>r.assets[id]);if(ready)break;if(job.error)throw job.error;ensure(!job.done,'BILI_FULL_FRAMES_MISSING');await waitJob(job,signal);}
     b=buildBatch(r,{shrink});
    }
-   r=owned(readingId,scope);r.lastBatch=b;r.phase='reading';r.modelReason=null;save(r);return {...copy(b),readingId,readingMode:'full-v1',coverage:fullReadingCoverage(r)};
+   r=owned(readingId,scope);r.lastBatch=b;
+   // Fetching a replacement does not spend the approval. Keep the failed
+   // receipt recoverable until the replacement has actually been claimed.
+   if(r.batches.at(-1)?.retryApproval?.replacement!==b.batchId){r.phase='reading';r.modelReason=null;}
+   save(r);return {...copy(b),readingId,readingMode:'full-v1',coverage:fullReadingCoverage(r)};
   },
   verifyMaterial({scope,readingId,batchId,material,visualMaterialRefs}){const r=owned(readingId,scope),b=r.lastBatch;ensure(b?.batchId===batchId&&b.inputHash===batchInput(b)&&fullReadingHash(material)===fullReadingHash(b.material)&&fullReadingHash(visualMaterialRefs)===fullReadingHash(b.visualMaterialRefs),'SOCIAL_UNOBSERVED_MATERIAL');return {inputHash:b.inputHash,stepKind:b.stepKind,finalSummary:b.finalSummary};},
-  verifyRecoveryMaterial({scope,readingId,batchId,material,visualMaterialRefs}){const r=owned(readingId,scope),entry=r.batches.find(b=>b.batchId===batchId);ensure(entry?.requestHash,'SOCIAL_UNOBSERVED_MATERIAL');const request=disk.get('request',entry.requestHash),b=request.batch;ensure(request.readingId===readingId&&b?.batchId===batchId&&b.inputHash===entry.inputHash&&b.inputHash===batchInput(b)&&fullReadingHash(material)===fullReadingHash(b.material)&&fullReadingHash(visualMaterialRefs)===fullReadingHash(b.visualMaterialRefs),'SOCIAL_UNOBSERVED_MATERIAL');return {inputHash:b.inputHash,stepKind:b.stepKind,finalSummary:b.finalSummary};},
+  verifyRecoveryMaterial({scope,readingId,batchId,material,visualMaterialRefs}){const r=owned(readingId,scope),entry=r.batches.find(b=>b.batchId===batchId);ensure(entry?.requestHash,'SOCIAL_UNOBSERVED_MATERIAL');const request=disk.get('request',entry.requestHash),b=request.batch;ensure(request.readingId===readingId&&b?.batchId===batchId&&b.inputHash===entry.inputHash&&b.inputHash===batchInput(b)&&fullReadingHash(material)===fullReadingHash(b.material)&&fullReadingHash(visualMaterialRefs)===fullReadingHash(b.visualMaterialRefs),'SOCIAL_UNOBSERVED_MATERIAL');return {inputHash:b.inputHash,stepKind:b.stepKind,finalSummary:b.finalSummary,...(entry.retryApproval?{approvedRetry:entry.retryApproval}:{})};},
   resolve({scope,readingId,visualMaterialRefs}){const r=owned(readingId,scope);ensure(Array.isArray(visualMaterialRefs)&&visualMaterialRefs.length<=8,'BILI_VISION_REFERENCE_INVALID');return visualMaterialRefs.map(ref=>{const id=Object.keys(r.assets).find(id=>r.assets[id].ref===ref),a=r.assets[id],sheet=r.sheets.find(s=>s.id===id);ensure(a&&sheet,'BILI_VISION_REFERENCE_DENIED');const p=join(images,a.sha256+'.png');ensure(existsSync(p)&&lstatSync(p).isFile()&&!lstatSync(p).isSymbolicLink(),'BILI_VISION_CACHE_MISSING');const bytes=readFileSync(p);ensure(fullReadingHash(bytes)===a.sha256,'BILI_VISION_CACHE_MISMATCH');return {ref,mimeType:'image/png',bytes,sha256:a.sha256,from:sheet.from,to:sheet.to};});},
-  claim({scope,readingId,batchId,inputHash}){const r=owned(readingId,scope),prior=r.batches.find(b=>b.batchId===batchId);if(prior?.status==='not-sent'){ensure(r.confirmed&&r.phase!=='cancelled'&&prior.inputHash===inputHash&&r.lastBatch?.inputHash===inputHash&&!prior.receiptHash,'BILI_FULL_BATCH_MISMATCH');prior.status='submitted';prior.submittedAt=now();save(r);return {claimed:true};}if(prior)return {claimed:false,status:prior.status};ensure(r.confirmed&&r.phase!=='cancelled'&&r.lastBatch?.batchId===batchId&&r.lastBatch.inputHash===inputHash,'BILI_FULL_BATCH_MISMATCH');ensure(!r.lastBatch.visualMaterialRefs.some(x=>x.startsWith('pending:')),'BILI_FULL_FRAMES_MISSING');const requestHash=disk.put('request',{readingId,batch:copy(r.lastBatch)}),{material,...entry}=copy(r.lastBatch);r.batches.push({...entry,requestHash,status:'submitted',submittedAt:now()});save(r);return {claimed:true};},
+  claim({scope,readingId,batchId,inputHash}){const r=owned(readingId,scope),prior=r.batches.find(b=>b.batchId===batchId);if(prior?.status==='not-sent'){ensure(r.confirmed&&r.phase!=='cancelled'&&prior.inputHash===inputHash&&r.lastBatch?.inputHash===inputHash&&!prior.receiptHash,'BILI_FULL_BATCH_MISMATCH');prior.status='submitted';prior.submittedAt=now();save(r);return {claimed:true};}if(prior)return {claimed:false,status:prior.status};ensure(r.confirmed&&r.phase!=='cancelled'&&r.lastBatch?.batchId===batchId&&r.lastBatch.inputHash===inputHash,'BILI_FULL_BATCH_MISMATCH');ensure(!r.lastBatch.visualMaterialRefs.some(x=>x.startsWith('pending:')),'BILI_FULL_FRAMES_MISSING');const requestHash=disk.put('request',{readingId,batch:copy(r.lastBatch)}),{material,...entry}=copy(r.lastBatch);
+   if(r.batches.at(-1)?.retryApproval?.replacement===batchId){r.phase='reading';r.modelReason=null;}
+   r.batches.push({...entry,requestHash,status:'submitted',submittedAt:now()});save(r);return {claimed:true};},
   releaseUnsent({scope,readingId,batchId,inputHash}){const r=owned(readingId,scope),batch=r.batches.find(b=>b.batchId===batchId);ensure(batch?.status==='submitted'&&batch.inputHash===inputHash&&!batch.receiptHash&&!batch.providerRequestId,'BILI_FULL_BATCH_MISMATCH');batch.notSentAttempts=[...(batch.notSentAttempts??[]),{submittedAt:batch.submittedAt,releasedAt:now(),requestHash:batch.requestHash}];batch.status='not-sent';if(!['cancelled','completed'].includes(r.phase)){r.phase='paused';r.modelReason='SOCIAL_MODEL_NOT_SUBMITTED';}save(r);return dto(r);},
   finish:args=>finishBatch(args),
   reconcile:args=>finishBatch({...args,status:'completed'},{reconcile:true}),

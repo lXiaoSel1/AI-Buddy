@@ -7,6 +7,7 @@ import {createHash} from 'node:crypto';
 import {providerFor} from './token-sources.mjs';
 import {dshFileRecords,isDshLog} from './dsh-log.mjs';
 import {parseDshRecord} from './dsh-adapter.mjs';
+import {antigravityRecords,isAntigravityDb} from './antigravity-usage.mjs';
 const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 export const field=(row,path)=>String(path||'').replace(/^\$\.?/,'').replace(/\[(\d+)\]/g,'.$1').split('.').filter(Boolean).reduce((v,k)=>v?.[k],row);
 const number=v=>['number','string'].includes(typeof v)&&v!==''&&Number.isSafeInteger(Number(v))&&Number(v)>=0?Number(v):null;
@@ -36,6 +37,7 @@ function apiCacheUsageMetadata(row){
 }
 export function parseTokenRecord(source,row,meta,path,index){
  if(!row||typeof row!=='object')return [];
+ if(source.tool==='antigravity')return [event(source,row,meta,path,index,normalizeTokens(row.usage,{cacheIncluded:false}),{mode:'request',location:{index}})];
  if(source.tool==='dsh')return parseDshRecord(row,meta).map(record=>record.kind==='task'?{...record,tool:'dsh',sourceId:source.id,sessionId:meta.sessionId,workspace:meta.workspace,subagent:meta.kind==='subagent',timestamp:timestamp(record.time)}:event({...source,aliasProvider:record.provider?'':source.aliasProvider},row,meta,path,index,normalizeTokens(record.usage,{cacheIncluded:false}),{requestId:record.requestId,model:record.model,serviceProvider:record.provider,turnId:record.turn,cacheIncluded:false,usageAuthority:'replace',feedbackEligible:false,status:'unknown'}));
  if(source.tool==='custom'){
   const mapped=Object.fromEntries(Object.entries(source.mapping||{}).map(([k,p])=>[k,field(row,p)]));
@@ -92,6 +94,7 @@ export function parseTokenRecord(source,row,meta,path,index){
  return [];
 }
 export function acceptsFile(source,path){
+ if(source.tool==='antigravity')return isAntigravityDb(path);
  const name=basename(path);if(source.tool==='gemini')return /^session-.*\.jsonl?$/.test(name);
  if(source.tool==='dsh')return isDshLog(path);
  if(source.tool==='kimi')return name==='wire.jsonl';
@@ -140,6 +143,7 @@ export async function* sqliteRecords(path,source){
  }finally{db.close();}
 }
 export async function* fileRecords(path,source,offset=0){
+ if(source.tool==='antigravity'){yield* antigravityRecords(path,source.stopRequested);return;}
  if(source.tool==='dsh'||source.format==='jsonl.zstd'){yield* dshFileRecords(path,offset);return;}
  const format=source.format==='auto'||!source.format?(/\.(db|sqlite)$/.test(path)?'sqlite':path.endsWith('.jsonl')?'jsonl':path.endsWith('.csv')?'csv':'json'):source.format;
  if(format==='json'){yield* jsonRecords(path,source.recordsPath);return;}

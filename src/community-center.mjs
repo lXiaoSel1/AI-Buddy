@@ -145,20 +145,21 @@ export function communityInstalledCount(state,legacyInstalled=[]){
   for(const row of legacyInstalled)if(row.manifest?.id!==VOICE_SHARED_PACKAGE)legacyKeys.add((row.sourceId??row.source?.sourceId??"legacy")+":"+row.manifest?.id);
   return (state?.dsh?.installed?.length??0)+legacyKeys.size;
 }
-function CommunityComponentPreparation({ working, progress, busy, onPrepare, onLocal, onCancel, onBack }) {
+const runtimePhases={checking:'正在核对运行组件',downloading:'正在下载运行组件', 'reading-local':'正在读取本地组件',extracting:'正在解压运行组件',verifying:'正在校验运行组件',activating:'正在启用运行组件'};
+function CommunityComponentPreparation({ working, progress, busy, onPrepare, onLocal, onCancel, onBack, willResume }) {
   const total=Number.isFinite(progress?.totalBytes)&&progress.totalBytes>0?progress.totalBytes:null;
   const received=Number.isFinite(progress?.receivedBytes)?Math.max(0,Math.min(progress.receivedBytes,total??Infinity)):null;
   const determinate=total!==null&&received!==null;
   return h("div", { className: "ext-col", "data-runtime-step": working ? "preparing" : "ask" },
     h("div", { className: "ext-row" }, working ? h("span", { className: "ui-spinner", "aria-hidden": true }) : Icon("bolt", { size: 18 }), h("b", null, t("第一次使用，先准备运行组件"))),
-    working ? h(React.Fragment, null, h("span", { className: "ws-meter"+(determinate?"":" ext-indet"), role: "progressbar", "aria-label": t("正在核对并安装运行组件…"), "aria-busy": true, ...(determinate?{"aria-valuemin":0,"aria-valuemax":total,"aria-valuenow":received}:{}) }, h("b", {style:determinate?{width:(received/total*100)+"%"}:undefined})), h("p", { className: "ext-cap", role: "status" }, t(working.cancelling ? "正在取消…" : "正在核对并安装运行组件…") + (received!==null?" · "+(received===0?"0 B":formatBytes(received))+(total?" / "+formatBytes(total):""):working.bytes ? " · " + formatBytes(working.bytes) : "")), h("p", { className: "ext-cap" }, t("准备完成后自动继续；取消会停止本次准备。")),
+    working ? h(React.Fragment, null, h("span", { className: "ws-meter"+(determinate?"":" ext-indet"), role: "progressbar", "aria-label": t("正在核对并安装运行组件…"), "aria-busy": true, ...(determinate?{"aria-valuemin":0,"aria-valuemax":total,"aria-valuenow":received}:{}) }, h("b", {style:determinate?{width:(received/total*100)+"%"}:undefined})), h("p", { className: "ext-cap", role: "status" }, t(working.cancelling ? "正在取消…" : runtimePhases[progress?.phase]??"正在核对并安装运行组件…") + (received!==null?" · "+(received===0?"0 B":formatBytes(received))+(total?" / "+formatBytes(total):"")+(determinate?" · "+Math.floor(received/total*100)+"%":""):working.bytes ? " · " + formatBytes(working.bytes) : "")), h("p", { className: "ext-cap" }, t(willResume?"准备完成后自动继续；取消会停止本次准备。":"离开页面后仍会继续准备，可随时回来查看。")),
       h("button", { type: "button", className: "ui-btn ghost", disabled: !!working.cancelling, onClick: onCancel }, t(working.cancelling ? "正在取消…" : "取消准备")),
       h("details", { className: "ext-tech" }, h("summary", null, t("技术详情")), h("code", null, ["Node " + working.nodeVersion, "DSH " + working.sourceCommit, working.sha256].filter((value) => value && !/undefined/.test(value)).join("\n"))))
       : h(React.Fragment, null, h("p", { className: "ext-cap" }, t("只需要这一次，以后的插件直接用。版本和校验值已锁定，准备好后自动继续安装。")), h("div", { className: "ws-row-btns" }, h("button", { type: "button", className: "ui-btn primary", disabled: busy, onClick: onPrepare }, t("准备运行组件…")), h("button", { type: "button", className: "ui-btn ghost", disabled: busy, onClick: onLocal }, t("从本地组件安装（高级）")), onBack && h("button", { type: "button", className: "ui-btn ghost", disabled: busy, onClick: onBack }, t("取消")))));
 }
 export function hostComponentIntent(value){return value?.kind==='host-component-required'&&value.component==='ffmpeg'?{tab:'installed',component:'ffmpeg'}:null;}
 export function CommunityHostDependencies({plan,working,ffmpeg,dsh,onCancel,onNotice,onPrepare,onReturn,repair=false}={}){
- const components=plan?.hostComponents??(repair&&ffmpeg?.descriptor?[{id:'ffmpeg',label:'B站视频组件（FFmpeg）',version:ffmpeg.version,url:ffmpeg.descriptor.url,ready:ffmpeg.state==='ready'&&ffmpeg.verified===true,downloadBytes:ffmpeg.downloadBytes}]:[]),phases={waiting:'等待当前活动结束', 'preparing-dsh':'准备运行组件', 'preparing-ffmpeg':'准备视频组件', 'checking-plugin':'核对插件', 'installing-plugin':'安装插件'};
+ const components=plan?.hostComponents??(!repair&&working?.components||null)??(repair&&ffmpeg?.descriptor?[{id:'ffmpeg',label:'B站视频组件（FFmpeg）',version:ffmpeg.version,url:ffmpeg.descriptor.url,ready:ffmpeg.state==='ready'&&ffmpeg.verified===true,downloadBytes:ffmpeg.downloadBytes}]:[]),phases={waiting:'等待当前活动结束', 'preparing-dsh':'准备运行组件', 'preparing-ffmpeg':'准备视频组件', 'checking-plugin':'核对插件', 'installing-plugin':'安装插件'};
  const standalone=repair&&['preparing','cancelling'].includes(ffmpeg?.state),active=standalone||['preparing','handing-off','cancelling'].includes(working?.state),progress=standalone||working?.phase==='preparing-ffmpeg'?ffmpeg:dsh?.installation;
  return h('section',{className:'ws-card ext-card','data-host-components':true,'data-host-dependency-state':standalone?ffmpeg.state:working?.state??'plan','data-host-dependency-phase':standalone?'preparing-ffmpeg':working?.phase??'plan'},
   h('h3',{className:'ws-sec'},t('插件需要的宿主组件')),h('p',{className:'ext-cap'},t('确认安装后自动准备缺少的组件，再安装插件；不会登录、观看或调用模型。')),
@@ -173,7 +174,12 @@ function CommunityCenter({ api = globalThis.window?.whale?.plugins, files = glob
   const [tab, setTab] = useState("community"), [state, setState] = useState(null), [listing, setListing] = useState({ items: [], total: 0, page: 1, pageSize: 24 }), [query, setQuery] = useState(""), [category, setCategory] = useState(""), [sort, setSort] = useState("recommended"), [favoritesOnly, setFavoritesOnly] = useState(false), [page, setPage] = useState(1), [revision, setRevision] = useState(0), [pending, setPending] = useState(0), [error, setError] = useState(""), [notice, setNotice] = useState("");
   useEffect(()=>tab==='installed'?voiceSession.session.current?.manageComponents?.():undefined,[tab,voiceSession.session]);
   const [detail, setDetail] = useState(null), [author, setAuthor] = useState(null), [plan, setPlan] = useState(null), [granted, setGranted] = useState([]), [sourceId, setSourceId] = useState("official"), [catalogUrl, setCatalogUrl] = useState(""), [reviewUrl, setReviewUrl] = useState(""), [catalogDialog, setCatalogDialog] = useState(false), [reviewDraft, setReviewDraft] = useState(null), [reviewStatus, setReviewStatus] = useState(null);
-  const [componentNeeded, setComponentNeeded] = useState(false), [componentWorking, setComponentWorking] = useState(null), [technicalError, setTechnicalError] = useState(null), [pendingAction, setPendingAction] = useState("");
+  const [componentNeeded, setComponentNeeded] = useState(false), [localTask, setComponentWorking] = useState(null), [technicalError, setTechnicalError] = useState(null), [pendingAction, setPendingAction] = useState("");
+  const progress=state?.dshComponent?.installation;
+  const activeRuntime=['installing','cancelling'].includes(progress?.state);
+  const componentWorking=activeRuntime?{...localTask,cancelling:progress.state==='cancelling'||localTask?.cancelling}:localTask;
+  const coordinating=['preparing','cancelling','handing-off'].includes(state?.hostDependencies?.state);
+  const snapshotGeneration=useRef(0),waitingPlan=useRef(null),preparationPending=useRef(false);
   const [installFor, setInstallFor] = useState(null), [menuFor, setMenuFor] = useState(null), [cardMenu, setCardMenu] = useState(null), [filterMenu, setFilterMenu] = useState(false), [confirm, setConfirm] = useState(null), [loginRequest, setLoginRequest] = useState(null);
   const [workStatus, setWorkStatus] = useState(null), [accounts, setAccounts] = useState(null), [legacyInstalled, setLegacyInstalled] = useState([]), [engines, setEngines] = useState(null);
   const [offlinePreview, setOfflinePreview] = useState(null), [reviewCandidates, setReviewCandidates] = useState(null), [catalogLoading, setCatalogLoading] = useState(false);
@@ -188,8 +194,9 @@ function CommunityCenter({ api = globalThis.window?.whale?.plugins, files = glob
     try{return await invokeWithOfficialRetry(async pinned=>pluginResult(await api.action(pinned)),request);}catch(error){const pin=officialRetryPin(error);if(pin&&mounted.current)setOfficialRetry(current=>current??pin);throw error;}
   }, [api]);
   const refreshState = useCallback(async () => {
+    const generation=++snapshotGeneration.current;
     const value = await call({ action: "community-status" });
-    if (mounted.current) setState(value);
+    if (mounted.current&&generation===snapshotGeneration.current) setState(value);
     return value;
   }, [call]);
   // "Open" goes to the plugin's page in the main window (approved design G); a version that cannot be shown
@@ -235,22 +242,32 @@ function CommunityCenter({ api = globalThis.window?.whale?.plugins, files = glob
   async function retryOfficial(){if(!officialRetry||officialFlight.current)return;officialFlight.current=true;const request=officialRetryRequest(officialRetry);setOfficialRetry(null);try{return await run(async()=>{const value=await call(request);if(request.action==='community-plan-update'){const update=updates?.find(row=>row.packageKey===request.packageKey);if(update)setLegacyUpdate({update,plan:value});}if(request.action==='dsh-component-install')setComponentNeeded(false);return value;});}finally{officialFlight.current=false;}}
   useEffect(() => {
     mounted.current = true;
-    void refreshState().catch((cause) => mounted.current && setError(errorText(cause)));
+    void refreshState().then(async value=>{
+      if(!mounted.current||value?.dshComponent?.installation)return;
+      // After restart the first verification may reveal an interrupted archive.
+      const current=await call({action:'dsh-component-status'});
+      if(mounted.current&&current?.state)setState(previous=>previous&&!previous.dshComponent?.installation?{...previous,dshComponent:current}:previous);
+    }).catch((cause) => mounted.current && setError(errorText(cause)));
+    const opening=snapshotGeneration.current;
     setCatalogLoading(true);
     void call({ action: "community-open" }).then((value) => {
       if (!mounted.current) return;
-      if (value.snapshot) setState(value.snapshot);
+      if (value.snapshot&&opening===snapshotGeneration.current) setState(old=>old?{...value.snapshot,dshComponent:old.dshComponent??value.snapshot.dshComponent}:value.snapshot);
       setRevision((value) => value + 1);
       if (value.results?.some((row) => row.error && row.error.code !== "COMMUNITY_SOURCE_UNAVAILABLE")) say("部分来源未部署或暂时无法读取，已保留验证缓存。");
     }, (cause) => { if (mounted.current) setError(errorText(cause)); }).finally(() => { if (mounted.current) setCatalogLoading(false); });
     const off = api?.onUpdate?.((value) => {
       if (mounted.current) {
+        snapshotGeneration.current++;
         setState(value);
         setRevision((value2) => value2 + 1);
       }
     });
     return () => {
       mounted.current = false;
+      snapshotGeneration.current++;
+      continuation.current=null;
+      waitingPlan.current=null;
       searchGeneration.current++;
       detailGeneration.current++;
       off?.();
@@ -314,13 +331,15 @@ function CommunityCenter({ api = globalThis.window?.whale?.plugins, files = glob
     setDetail((value) => value && { ...value, followed: enabled });
   }
   async function prepare(work, version, update) {
+    const generation=detailGeneration.current;
     setPendingAction('正在检查插件安装计划…');
     const value = await call({ action: "dsh-plan", ...refs(work), version, ...(update ? {updateFrom: update.from, updateDigest: update.digest} : {}) });
+    if(!mounted.current||generation!==detailGeneration.current)return;
     setGranted((value.priorGrantedCapabilities ?? []).filter(capability => value.declaredCapabilities?.includes(capability)));
     setPlan(value);
   }
   // Each plugin has its own install page (B3); it opens first and the plan fills it in.
-  function openInstall(work, version, update) {
+  function openInstall(work, version, update, snapshot=state) {
     detailGeneration.current++;
     setDetail(null);
     setAuthor(null);
@@ -328,8 +347,32 @@ function CommunityCenter({ api = globalThis.window?.whale?.plugins, files = glob
     setGranted([]);
     setEngines(null);
     setInstallFor({ work, packageName: work.packageName, sourceId: work.sourceId, version, update, submitted: false });
+    continuation.current=null;
+    waitingPlan.current=null;
+    setComponentNeeded(false);
+    if(['installing','cancelling'].includes(snapshot?.dshComponent?.installation?.state)||['preparing','cancelling','handing-off'].includes(snapshot?.hostDependencies?.state)){
+      waitingPlan.current={work,version,update,generation:detailGeneration.current,planId:snapshot.dshComponent?.installation?.planId};
+      setComponentNeeded(true);
+      return;
+    }
     void run(() => prepare(work, version, update));
   }
+  useEffect(()=>{
+    const intent=waitingPlan.current;
+    if(!intent||activeRuntime||coordinating)return;
+    waitingPlan.current=null;
+    if(!mounted.current||intent.generation!==detailGeneration.current||!installFor)return;
+    if(intent.planId&&intent.planId!==progress?.planId){
+      setComponentNeeded(false);
+      setError(t("组件状态已变化，需要刷新计划并重新确认。"));
+    }else if(progress?.state==='ready'||state?.dshComponent?.state==='ready'){
+      setComponentNeeded(false);
+      void run(()=>prepare(intent.work,intent.version,intent.update));
+    }else{
+      continuation.current=()=>prepare(intent.work,intent.version,intent.update);
+      setComponentNeeded(true);
+    }
+  },[activeRuntime,coordinating,progress?.state,progress?.planId,installFor,state?.dshComponent?.state]);
   // A3: the catalog does not list the plugin yet (not online). The same page opens and offers the signed file instead of a dead end.
   function openUnavailable(packageName) {
     setPlan(null);
@@ -380,9 +423,15 @@ function CommunityCenter({ api = globalThis.window?.whale?.plugins, files = glob
   // The host owns the pinned online descriptor; advanced local input uses its native file picker.
   // Only a completed component preparation resumes the interrupted action.
   async function prepareComponent(localArchive = false) {
+    if(preparationPending.current||activeRuntime||coordinating)return;
+    preparationPending.current=true;
+    try{return await startComponent(localArchive);}
+    finally{preparationPending.current=false;}
+  }
+  async function startComponent(localArchive) {
     setPendingAction('正在准备运行组件…');
     const value = await call({ action: "dsh-component-plan", ...localArchive ? { localArchive: true } : {} });
-    if (value.cancelled) return;
+    if (value.cancelled||!mounted.current) return;
     setComponentWorking({ bytes: value.bytes, nodeVersion: value.nodeVersion, sourceCommit: value.sourceCommit, sha256: value.sha256 });
     try {
       const result = await call({ action: "dsh-component-install", planId: value.planId });
@@ -392,6 +441,7 @@ function CommunityCenter({ api = globalThis.window?.whale?.plugins, files = glob
       if (mounted.current) { setComponentNeeded(true); say("已取消准备运行组件。"); }
       return;
     } finally { if (mounted.current) setComponentWorking(null); }
+    if(!mounted.current)return;
     setComponentNeeded(false);
     say("DSH 运行组件已准备完成。");
     const next = continuation.current;
@@ -400,7 +450,7 @@ function CommunityCenter({ api = globalThis.window?.whale?.plugins, files = glob
     else await call({ action: "dsh-probe" });
   }
   async function cancelComponent() {
-    try { const value = await call({ action: "dsh-component-cancel" }); if (value.cancelled && mounted.current) setComponentWorking((current) => current && { ...current, cancelling: true }); }
+    try { const value = await call({ action: "dsh-component-cancel",planId:progress?.planId }); if (value.cancelled && mounted.current) setComponentWorking((current) => current && { ...current, cancelling: true }); }
     catch (cause) { if (mounted.current) setError(errorText(cause)); }
   }
   async function checkUpdates() {
@@ -467,7 +517,10 @@ function CommunityCenter({ api = globalThis.window?.whale?.plugins, files = glob
       const value = await call({ action: "community-search", query: "", category: "", sort: "recommended", favoritesOnly: false, page: 1, pageSize: 50 });
       const work = value.items?.find((item) => item.packageName === intent.install);
       if (!mounted.current) return;
-      if (work) openInstall(work);
+      if (work) {
+        const snapshot=await refreshState();
+        if(mounted.current)openInstall(work,undefined,undefined,snapshot);
+      }
       else openUnavailable(intent.install);
     });
   }, [intent?.at]);
@@ -580,7 +633,20 @@ function CommunityCenter({ api = globalThis.window?.whale?.plugins, files = glob
   const installed = state?.dsh?.installed ?? [], jobs = state?.maintenance?.jobs ?? [];
   const tabs = [["community", t("发现"), "search"], ["installed", tabLabel(t("已安装"), communityInstalledCount(state,legacyInstalled)), "check"], ["updates", tabLabel(t("更新与维护"), updates?.length ?? 0), "refresh"], ["accounts", t("账号连接"), "link"], ["sources", t("来源与旧扩展"), "archive"]];
   const hostDependencyCard=h(CommunityHostDependencies,{plan,working:state?.hostDependencies,ffmpeg:state?.mediaComponents?.ffmpeg,dsh:state?.dshComponent,onCancel:()=>void cancelHostDependencies(),onNotice:component=>void call({action:'host-dependency-open-link',component,kind:'notice'}),onReturn:()=>onPage?.(EMBED_TARGETS.bilibili.page),repair:!plan&&installed.some(record=>record.packageName==='@ai-buddy/bilibili-companion')&&!!state?.mediaComponents?.ffmpeg&&state.mediaComponents.ffmpeg.state!=='ready',onPrepare:()=>void run(async()=>{await call({action:'bili-component-prepare',repair:true});say('视频组件已准备完成，请返回B站页面重新开始。');onPage?.(EMBED_TARGETS.bilibili.page);})});
-  const runtimeCard = h(CommunityComponentPreparation, { working: componentWorking, progress:state?.dshComponent?.installation, busy, onPrepare: () => void run(prepareComponent), onLocal: () => void run(() => prepareComponent(true)), onCancel: () => void cancelComponent(), onBack: installFor ? () => { continuation.current = null; setComponentNeeded(false); setInstallFor(null); } : null });
+  const leavePlan=()=>{
+    detailGeneration.current++;
+    continuation.current=null;waitingPlan.current=null;
+    setComponentNeeded(false);setInstallFor(null);setPlan(null);setNotice("");
+  };
+  const readyComponent=state?.dshComponent?.state==='ready';
+  const terminal=!componentWorking&&!coordinating&&(
+    progress?.phase==='cancelled'?t("已取消准备运行组件。"):
+    progress?.state==='failed'?t("运行组件准备失败，请检查网络或本地文件后重试。")+' '+(progress.error?.code??''):
+    progress?.state==='interrupted'?t("运行组件下载已中断，重新准备可继续下载。")+' '+formatBytes(progress.receivedBytes)+' / '+formatBytes(progress.totalBytes):
+    readyComponent?t("DSH 运行组件已准备完成。"):null);
+  const terminalNotice=terminal&&h("p",{role:progress?.phase==='failed'?"alert":"status","data-component-result":progress?.phase??'ready'},terminal);
+  const runtimeCard=coordinating?hostDependencyCard:h(React.Fragment,null,terminalNotice,
+    h(CommunityComponentPreparation, { working:componentWorking, progress, busy, willResume:!!waitingPlan.current||!!continuation.current, onPrepare: () => void run(prepareComponent), onLocal: () => void run(() => prepareComponent(true)), onCancel: () => void cancelComponent(), onBack: installFor ? leavePlan : null }));
   const catalogForm = catalogDialog && h(Dialog, { title: t("接入已签名的社区目录"), onClose: () => setCatalogDialog(false), busy, "data-catalog-dialog": true, footer: h(React.Fragment, null, h("span", { className: "spacer" }), h("button", { type: "button", className: "ui-btn ghost", disabled: busy, onClick: () => setCatalogDialog(false) }, t("取消")), h("button", { type: "button", className: "ui-btn primary", disabled: busy || !catalogUrl.trim(), onClick: () => void run(async () => { await call({ action: "community-load-catalog", sourceId, url: catalogUrl, ...reviewUrl ? { reviewUrl } : {} }); setCatalogDialog(false); say("社区目录已接入。"); }) }, t("验证并读取社区目录"))) },
     h("p", { className: "ext-cap" }, t("社区目录复用已信任来源的公钥，不会信任目录正文提供的新公钥。")),
     h("div", { className: "ext-form" }, h("label", { className: "ws-fld" }, h("span", null, t("已信任来源")), h("select", { value: sourceId, onChange: (event) => setSourceId(event.target.value) }, ...(state?.sources ?? []).filter((source) => source.sourceId !== "legacy" && !source.removed).map((source) => h("option", { key: source.sourceId, value: source.sourceId }, t(source.name))))), h("label", { className: "ws-fld" }, h("span", null, t("社区目录地址")), h("input", { type: "url", value: catalogUrl, onChange: (event) => setCatalogUrl(event.target.value) })), h("label", { className: "ws-fld" }, h("span", null, t("评价索引地址（可选）")), h("input", { type: "url", value: reviewUrl, onChange: (event) => setReviewUrl(event.target.value) }))));
@@ -595,11 +661,11 @@ function CommunityCenter({ api = globalThis.window?.whale?.plugins, files = glob
     return h("div", { className: "ws-page ext-page community-center", "data-community-center": true },
       error && stage !== "runtime" && h("div", { role: "alert", className: "ui-alert warn" }, Icon("alert", { size: 16 }), h("div", null, error)),
       notice && h("div", { role: "status", className: "ui-note" }, Icon("info", { size: 16 }), h("div", null, notice)),
-      plan?.hostComponents&&hostDependencyCard,
+      plan?.hostComponents&&stage!=='runtime'&&hostDependencyCard,
       h(InstallPage, { work: installFor.work, source: installFor.sourceId ? sourceOf(installFor.sourceId) : null, official: installFor.sourceId ? officialSourceId(installFor.sourceId) : false, plan, planError:error, requestedVersion:installFor.version, granted: installFor.submitted ? installFor.granted ?? granted : granted, onGrant: setGranted, keepsEnabled: communityUpgradeKeepsEnabled(plan, granted), stage, runtime: runtimeCard, job: failedJob, record, busy, engines, catalogOnline: !!state?.community?.configured, storageNotice,
-        onBack: () => { setInstallFor(null); setPlan(null); setNotice(""); },
+        onBack: leavePlan,
         onInstall: () => void run(install),
-        onCancelPlan: () => { setPlan(null); setInstallFor(null); },
+        onCancelPlan: leavePlan,
         onEnable: () => void run(async () => { if(!await enableRecord(record))return; if (installFor.packageName === WORK) { if (onPage) onPage("agent-tasks"); else await workApi?.open?.(); } else if (SOCIAL_LOGIN[installFor.packageName] && officialSourceId(installFor.sourceId)) loginNext(installFor.packageName); }),
         onOpen: () => openPage(record),
         onNext: () => loginNext(installFor.packageName),
@@ -629,9 +695,12 @@ function CommunityCenter({ api = globalThis.window?.whale?.plugins, files = glob
     // B1: a running maintenance job is announced on 「更新与维护」 (and on its plugin's row), not over every tab.
     h(CommunityBusyNotice, { pending: busy && !componentWorking, action: pendingAction, phase: state?.dsh?.state?.phase, maintenance: tab === "updates" ? state?.maintenance : null }),
     h(OfficialRetryButton,{retry:officialRetry,busy,onRetry:retryOfficial}),
-    h(CommunityRuntimeNotice, { state: state?.dsh?.state, needed: componentNeeded, technicalError, onPrepare: () => void run(prepareComponent), onLocal: () => void run(() => prepareComponent(true)), busy }),
-    installed.some(record=>record.packageName==="@ai-buddy/bilibili-companion")&&!!state?.mediaComponents?.ffmpeg&&state.mediaComponents.ffmpeg.state!=="ready"&&hostDependencyCard,
-    componentWorking && h("section", { className: "ws-card ext-card" }, runtimeCard),
+    terminalNotice,
+    !componentWorking&&!coordinating&&(!readyComponent||componentNeeded)&&h(CommunityRuntimeNotice, { state: state?.dsh?.state, needed: componentNeeded||progress?.state==='interrupted'||progress?.state==='failed', technicalError, onPrepare: () => void run(prepareComponent), onLocal: () => void run(() => prepareComponent(true)), busy }),
+    (coordinating||['preparing','cancelling'].includes(state?.mediaComponents?.ffmpeg?.state)||state?.hostDependencies?.state==='failed'||(installed.some(record=>record.packageName==="@ai-buddy/bilibili-companion")&&!!state?.mediaComponents?.ffmpeg&&state.mediaComponents.ffmpeg.state!=="ready"))&&hostDependencyCard,
+    !coordinating&&state?.hostDependencies?.state==='cancelled'&&h('p',{role:'status'},t('已取消组件准备。')),
+    !coordinating&&state?.hostDependencies?.state==='queued'&&jobs.some(job=>job.id===state.hostDependencies.jobId&&['queued','running'].includes(job.state))&&h('p',{role:'status'},t('组件已就绪，请查看安装队列。')),
+    !coordinating&&componentWorking && h("section", { className: "ws-card ext-card" }, runtimeCard),
     tab === "community" && h(
       "section",
       { className: "ext-col", id: "ext-tab-community", role: "tabpanel" },
