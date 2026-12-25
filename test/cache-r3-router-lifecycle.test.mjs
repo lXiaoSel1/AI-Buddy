@@ -18,6 +18,20 @@ test('router closes the complete Codex provider and waits for its bounded cleanu
  finish();await closing;assert.equal(closed,true);
 });
 
+test('a failed Codex shutdown still waits for local subscription cleanup',async t=>{
+ const dataRoot=await mkdtemp(join(tmpdir(),'router-close-both-'));
+ t.after(()=>rm(dataRoot,{recursive:true,force:true}));
+ const failed=Error('synthetic close failure');
+ const codex={defaultModel:'synthetic',setEnabled(){},close(){throw failed;}};
+ const router=await new ModelRouter({dataRoot,codex}).ready;
+ const draining=Promise.withResolvers(),started=Promise.withResolvers();
+ router.localAI.settle=()=>{started.resolve();return draining.promise;};
+ let done=false;
+ const closing=assert.rejects(router.close(),error=>error===failed).finally(()=>{done=true;});
+ await started.promise;await Promise.resolve();assert.equal(done,false);
+ draining.resolve();await closing;assert.equal(done,true);
+});
+
 test('router exposes private thread host commit and deletion lifecycle to the companion service',async t=>{
  const dataRoot=await mkdtemp(join(tmpdir(),'cache-r3-router-forward-'));
  t.after(()=>rm(dataRoot,{recursive:true,force:true}));

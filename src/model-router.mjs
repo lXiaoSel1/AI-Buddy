@@ -234,5 +234,9 @@ export class ModelRouter{
   markPrivateThreadsForDeletion(selector){return this.codex.markPrivateThreadsForDeletion?.(selector);}
   async deletePrivateThreads(selector){await this.localAI.sessions.clear(selector);return this.codex.deletePrivateThreads?.(selector);}
   releasePrivateThreads(selector){return this.codex.releasePrivateThreads?.(selector);}
-  async close(){this.setEnabled(false);await this.localAI.settle();await this.codex.close?.();}
+  async close(){
+    this.setEnabled(false);
+    // Start Codex shutdown immediately. Even a failed close must drain local turns.
+    try{await this.codex.close?.();}finally{await this.localAI.settle();}
+  }
 }
