@@ -134,7 +134,7 @@ export function createCardGameService({getGame,getProvider,now=Date.now,onCommit
   return t.status==='active'&&row?.expectedVersion===t.version?row:null;
  }
  const bindingIdFor=(t,p,handId=t.state.handId)=>t.bindings?.[handId+':'+p.id]??handId+':'+p.id;
- function bindingRevoked(t){if(t.status!=='paused')return false;for(const p of t.players.filter(row=>row.kind!=='user'))try{models.assert(bindingIdFor(t,p));}catch(error){if(['GAME_BINDING_REVOKED','GAME_BINDING_MISSING'].includes(error.code))return true;throw error;}return false;}
+ function bindingRevoked(t){if(t.status!=='paused')return false;for(const p of t.players.filter(row=>row.kind!=='user'))try{models.assert(bindingIdFor(t,p));}catch(error){if(['GAME_BINDING_REVOKED','GAME_BINDING_MISSING','GAME_CHAT_ROUTE_UNAVAILABLE'].includes(error.code))return true;throw error;}return false;}
  function view(t){
   const user=t.players.find(p=>p.kind==='user'),turn=pendingTurn(t)?.turn,fault=faults.get(t.id);
   const topups={},remainingHands=settledHands(t.state);
@@ -308,7 +308,7 @@ export function createCardGameService({getGame,getProvider,now=Date.now,onCommit
    if(!closing)try{current=table(t.id);}catch{}
    if(current?.status==='active'&&current.version===t.version){
     const paused=await modelFault(t,turn,typeof error?.code==='string'?error.code:'GAME_MODEL_FAILED',requestId+':fault-pause',guardSync);
-    if(['GAME_BINDING_REVOKED','GAME_BINDING_MISSING'].includes(error?.code)){
+    if(['GAME_BINDING_REVOKED','GAME_BINDING_MISSING','GAME_CHAT_ROUTE_UNAVAILABLE'].includes(error?.code)){
      await check();checkSync?.();combined.throwIfAborted();
      const latest=table(t.id);
      if(latest.status==='paused'&&latest.version===paused.version){const recovery=view(latest);if(recovery.bindingRecovery)return {...recovery,model:copy(faults.get(t.id).status)};}

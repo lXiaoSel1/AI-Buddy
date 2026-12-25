@@ -54,6 +54,7 @@ import { createSnapshotStorage,readJson } from './storage.mjs';
 import { createGalgame } from './galgame-host.mjs';
 import { CodexProvider } from './codex-provider.mjs';
 import { ModelRouter } from './model-router.mjs';
+import {officialClients} from './official-local-clients.mjs';
 import {createApiUsageJournal} from './api-usage-journal.mjs';
 import {createChatPreferences} from './chat-preferences.mjs';
 import {QuotaService} from './quota-service.mjs';
@@ -456,6 +457,24 @@ for(const operation of ['get','save','test'])ipcMain.handle('network:'+operation
 ipcMain.handle('chat:status',()=>provider.status());
 ipcMain.handle('chat:enabled',(_,enabled)=>updateGuard('storage',async()=>{assertImportIdle();await setPreferences({chatEnabled:enabled});audit({type:'chat-enabled',enabled:provider.enabled});return provider.status();}));
 ipcMain.handle('models:get',()=>connectionView(provider));
+function trustedLocalClient(event,kind){
+  if(event.sender!==panel?.webContents||event.senderFrame!==panel.webContents.mainFrame||!officialClients.allowedKinds.includes(kind))throw Error('无效的本机连接请求');
+  return kind;
+}
+ipcMain.handle('models:local-inspect',(event,draft)=>{
+  trustedLocalClient(event,draft?.kind);
+  return provider.inspectLocal(draft);
+});
+ipcMain.handle('models:local-choose',async(event,kind)=>{
+  trustedLocalClient(event,kind);
+  const filename='agy.exe';
+  const choice=await dialog.showOpenDialog(panel,{title:t('指定已安装程序')+' · '+filename,properties:['openFile'],filters:[{name:filename,extensions:['exe']}]});
+  return choice.canceled?null:choice.filePaths[0];
+});
+ipcMain.handle('models:local-help',(event,kind)=>{
+  trustedLocalClient(event,kind);
+  return shell.openExternal('https://antigravity.google/docs/getting-started/?app=antigravity&tab=cli');
+});
 ipcMain.handle('models:save',(_,draft)=>saveConnection(provider,draft));
 ipcMain.handle('models:delete',(_,id)=>provider.remove(id));
 ipcMain.handle('models:activate',(_,id)=>provider.activate(id));
@@ -473,6 +492,23 @@ async function drainModelConnectionTests(){
   ]);
  }finally{clearTimeout(deadline);}
 }
+ipcMain.handle('models:local-test',(event,selection)=>updateGuard('chat',()=>{
+ trustedLocalClient(event,selection?.kind);
+ assertImportIdle();
+ const task=provider.testLocal(selection,async({model})=>{
+  const answer=await dialog.showMessageBox(panel,{type:'question',defaultId:0,cancelId:0,
+    buttons:[t('取消'),t('发送一条测试消息')],
+    message:t('这会消耗一次真实订阅请求'),
+    detail:'Antigravity · '+model+'\n'+
+      t('请先核对官方套餐、额外点数和 API 账单。只发送一条固定问候，不带角色历史，不自动重试。发送后请再次核对账单。')});
+  if(answer.response!==1||panel?.isDestroyed())return false;
+  trustedLocalClient(event,selection.kind);
+  assertImportIdle();
+  return true;
+ });
+ modelConnectionTests.add(task);
+ return task.finally(()=>modelConnectionTests.delete(task));
+}));
 ipcMain.handle('models:test',(_,draft)=>updateGuard('chat',()=>{
  const task=provider.test(draft);
  modelConnectionTests.add(task);
@@ -809,7 +845,7 @@ app.whenReady().then(async()=>{
   const binary=options=>resolveCodexBinary({root,explicit:arg('codex'),requireSearchHost:options?.requireSearchHost===true});
   const codex=new CodexProvider({binary,defaultModel:model,dataRoot,onUsage:usage=>worker?.postMessage({type:'companion-usage',...usage}),audit});
   void codex.recoverOwnedState().catch(error=>audit({type:'codex-native-startup-recovery-failed',code:error.code??error.name}));
-  provider=new ModelRouter({fetchImpl:network.fetch,codex,dataRoot,crypto:safeStorage,outputLimit:()=>settings.preferences?.maxOutputTokens??8192,searchPolicy:request=>game?.r95?.searchPolicy(request)??false,onNativeSearch:event=>game?.r95?.recordNativeSearch(event),legacy:existsSync(settingsStore.target+'.snapshots'),onActivity:internalActivity,onChange:()=>broadcastSettings(),notifyBackgroundTurns:false,onUsage:apiUsageJournal.recordUsage,audit});
+  provider=new ModelRouter({localRuntime:officialClients,fetchImpl:network.fetch,codex,dataRoot,crypto:safeStorage,outputLimit:()=>settings.preferences?.maxOutputTokens??8192,searchPolicy:request=>game?.r95?.searchPolicy(request)??false,onNativeSearch:event=>game?.r95?.recordNativeSearch(event),legacy:existsSync(settingsStore.target+'.snapshots'),onActivity:internalActivity,onChange:()=>broadcastSettings(),notifyBackgroundTurns:false,onUsage:apiUsageJournal.recordUsage,audit});
   await provider.ready;
   chatPreferences=createChatPreferences({provider,read:()=>settings.preferences,write:preferences=>settingsStore.writeText(JSON.stringify({...settings,preferences})),apply:preferences=>{settings.preferences=preferences;},serialize:serializeSettings,audit});
   let extensionsUsable=false;

@@ -5,7 +5,7 @@ import {renderToStaticMarkup} from 'react-dom/server';
 import {scheduleRenderedAck,createR95ActionClient} from '../src/r95-core-page.mjs';
 import {CompanionGroupStage} from '../src/group-stage-ui.mjs';
 import {CompanionGroupDialogue} from '../src/companion-ui.mjs';
-import {AutoRoundStrip,ChatR95CSS} from '../src/chat-r95-ui.mjs';
+import {AutoRoundStrip,ChatR95CSS,GroupAutoPanel} from '../src/chat-r95-ui.mjs';
 import {CompanionDesignCSS} from '../src/companion-design.mjs';
 import {setLocale} from '../src/i18n.mjs';
 import {groupDialogueText} from '../src/group-stage.mjs';
@@ -20,6 +20,17 @@ function state(autoValue=auto(),overrides={}){
  return {activeGroupId:'group',groups:[{id:'group',name:'Group',memberIds:members,personaId:'default'}],characters:members.map(id=>({id,name:names[id]})),personas:[],groupMessages:[{id:'user',role:'user',text:'Start.'},reply],groupRuntime:{status:'idle',queue:[],currentMessage:reply,streaming:null,canRetry:false,canContinue:false},r95:{scope,autoPresentation:{scope,messageId:reply.id,autoRequestId:reply.autoRequestId,characterId:reply.characterId},groupId:'group',settings:{auto:true},lines:[],auto:autoValue},...overrides};
 }
 const props=value=>({state:value,request:async()=>({ok:true}),chat:{enabled:true}});
+test('only one available subscription shows advance, while a failed round cannot be advanced again',()=>{
+ const html=(seats,extra={})=>render(CompanionGroupDialogue,props(state(null,{r95:null,groupRuntime:{status:'idle',queue:[],googleFirst:seats,...extra}})));
+ assert.doesNotMatch(html([]),/data-google-next/);
+ assert.doesNotMatch(html(['claude','chatgpt']),/data-google-next/);
+ for(const [extra,blocked] of [[{},false],[{status:'failed',queue:['claude'],canRetry:false,error:'offline'},true]]){
+  const action=html(['claude'],extra).match(/data-google-next[^]*?<button([^>]*)>/);
+  assert.ok(action);assert.equal(action[1].includes('disabled'),blocked);
+ }
+ const autoView=render(GroupAutoPanel,{view:{groupId:'group',members:[],settings:{auto:true}},onAction:async()=>{}});
+ assert.match(autoView,/<button[^>]*disabled[^>]*>(?:确认成员并开始|Authorize members and start|Confirm members and start)/);
+});
 async function settle(){for(let i=0;i<16;i++)await Promise.resolve();}
 function detailsBlock(html,attribute){
  const start=html.search(new RegExp('<details\\b[^>]*'+attribute+'(?:=|\\s|>)'));

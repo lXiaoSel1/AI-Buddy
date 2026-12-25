@@ -1,4 +1,5 @@
 import {join,resolve,dirname,isAbsolute} from 'node:path';
+import {isSubscriptionConnection} from './local-ai-capabilities.mjs';
 import {readFile,writeFile,mkdir,copyFile,stat,realpath,readdir,lstat} from 'node:fs/promises';
 import {createReadStream} from 'node:fs';
 import {createHash,randomBytes,randomUUID,timingSafeEqual} from 'node:crypto';
@@ -115,6 +116,7 @@ export function createWorkRuntimeBroker({dataRoot,getPlatform,getProvider,binary
     }else{
       const id=payload.connectionRef??binding.connectionRef;if(!id||!context.connectionRefs?.includes(id))throw fail('Connection reference is outside this job','WORK_CONNECTION_DENIED');
       const router=getProvider(),captured=router.captureConnection({enabled:true,connectionId:id});if(!captured||captured.id!==id)throw fail('The selected connection no longer exists','WORK_CONNECTION_DENIED');
+      if(isSubscriptionConnection(captured))throw fail('Private chat subscriptions cannot be used for work','WORK_CONNECTION_DENIED');
       const profile=router.materialize(captured);key=profile.key;baseUrl=profile.baseUrl;provider=profile.kind;if(!baseUrl)throw fail('The selected connection does not expose a compatible native endpoint');
       if(engine==='dsh'){
         const original=new URL(baseUrl);modelListBase=original.href;

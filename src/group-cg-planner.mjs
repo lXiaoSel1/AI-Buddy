@@ -1,3 +1,4 @@
+import {isSubscriptionConnection} from './local-ai-capabilities.mjs';
 import {REASONING_EFFORTS,profileEffort} from './reasoning-settings.mjs';
 
 const automatic=()=>({enabled:false,connectionId:null});
@@ -38,7 +39,8 @@ function resolve(provider,binding){
  const model=text(profile?.model??route?.model);
  let error=routeError;
  if(!error){
-  if(binding?.enabled===true&&!profile)error='提示词策划连接已删除，请重新选择';
+  if(isSubscriptionConnection(profile))error='本机订阅不支持群组合影，请使用其他连接';
+  else if(binding?.enabled===true&&!profile)error='提示词策划连接已删除，请重新选择';
   else if(!profile&&!model)error='提示词策划尚未选择可用的聊天连接';
   else if(profile?.enabled===false)error='提示词策划连接已停用，请重新选择';
   else if(profile?.capabilities?.chat===false)error='提示词策划连接不支持聊天，请重新选择';
