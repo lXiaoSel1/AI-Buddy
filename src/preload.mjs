@@ -31,7 +31,7 @@ contextBridge.exposeInMainWorld('whale',{
   storyFeedback:value=>ipcRenderer.invoke('pet:story-feedback',value),
   chat:value=>modelRequest('chat:enabled',value),
   chatStatus:()=>ipcRenderer.invoke('chat:status'),
-  models:{get:()=>modelRequest('models:get'),save:draft=>modelRequest('models:save',draft),remove:id=>modelRequest('models:delete',id),activate:id=>modelRequest('models:activate',id),list:draft=>modelRequest('models:list',draft),test:draft=>modelRequest('models:test',draft)},
+  models:{get:()=>modelRequest('models:get'),inspectLocal:draft=>modelRequest('models:local-inspect',draft),testLocal:selection=>modelRequest('models:local-test',selection),chooseLocal:kind=>modelRequest('models:local-choose',kind),localHelp:kind=>modelRequest('models:local-help',kind),save:draft=>modelRequest('models:save',draft),remove:id=>modelRequest('models:delete',id),activate:id=>modelRequest('models:activate',id),list:draft=>modelRequest('models:list',draft),test:draft=>modelRequest('models:test',draft)},
   cg:{get:()=>modelRequest('cg:get'),save:draft=>modelRequest('cg:save',draft),remove:id=>modelRequest('cg:delete',id),activate:id=>modelRequest('cg:activate',id),enabled:value=>modelRequest('cg:enabled',value),list:draft=>modelRequest('cg:list',draft),check:draft=>modelRequest('cg:check',draft),testImage:draft=>modelRequest('cg:test-image',draft),image:id=>modelRequest('cg:image',id),resume:id=>modelRequest('cg:resume',id)},
   onCgUpdated:callback=>{const listener=(_,value)=>callback(value);ipcRenderer.on('cg:updated',listener);return()=>ipcRenderer.removeListener('cg:updated',listener);},
   open:page=>ipcRenderer.send('panel:open',page),

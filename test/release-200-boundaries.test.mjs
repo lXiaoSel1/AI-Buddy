@@ -6,7 +6,7 @@ import {pluginCompatibility,satisfiesVersionRange} from '../src/plugin-manifest.
 const root=new URL('../',import.meta.url);
 test('public 2.0.3 source aligns installer/download identities and retains compatible resource release',()=>{
  const state=checkReleaseVersion(root.pathname.replace(/^\/([A-Za-z]:)/,'$1'));
- assert.deepEqual(state,{ok:true,version:'2.1.1',stage:'published',publishedVersion:'2.1.1',resourceBaseVersion:'2.0.5',installerVersion:'2.1.1'});
+ assert.deepEqual(state,{ok:true,version:'2.1.2',stage:'approved',publishedVersion:'2.1.1',resourceBaseVersion:'2.0.5',installerVersion:'2.1.2'});
 });
 test('explicit cross-version plugin range allows only tested hosts and does not widen bridge version',()=>{
  for(const version of ['1.9.2','2.0.0'])assert(satisfiesVersionRange(version,'1.9.2 || 2.0.0'));

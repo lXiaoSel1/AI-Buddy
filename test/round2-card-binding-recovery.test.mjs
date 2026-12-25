@@ -5,11 +5,12 @@ import {createCardGameService} from '../src/voice-games/game-service.mjs';
 import {createGameEconomy} from '../src/voice-games/game-economy.mjs';
 import * as rules from '../src/voice-games/rules/index.mjs';
 
-async function setup(t,{missing=false}={}){
+async function setup(t,{missing=false,subscription}={}){
  const db=new DatabaseSync(':memory:');let wallet={balance:2000},sequence=0,requests=0,failure=null,personaId='persona',afterCommit=()=>{},beforeCommit=()=>{};
  const transaction=fn=>{const id='round2_'+sequence++;db.exec('SAVEPOINT '+id);let value;try{value=fn();beforeCommit(value);db.exec('RELEASE '+id);}catch(error){db.exec('ROLLBACK TO '+id);db.exec('RELEASE '+id);throw error;}afterCommit(value);return value;};
  const economy=createGameEconomy({db,transaction,wallet:()=>structuredClone(wallet),setWallet:value=>{wallet=value;},ledger:()=>{}});
  const profile={id:'fixture',kind:'openai',protocol:'openai',baseUrl:'http://fixture.invalid',model:'fixture-model',keyCiphertext:'before',enabled:true,capabilities:{chat:true}};
+ if(subscription)Object.assign(profile,subscription);
  const scope=characterId=>({characterId,personaId:'persona',lifeId:'life-'+characterId,operationId:'operation-'+characterId});
  const game={gameEconomy:economy,context:()=>({personaId,characterId:'a'}),hasCharacter:id=>id==='a',pluginScope:characterId=>scope(characterId),viewState:()=>({characters:[{id:'a',name:'A'}]}),gameContext:async()=>({modelBinding:null,character:{name:'A'}}),recordGameFact:async fact=>({recorded:true,eventId:fact.id})};
  const provider={enabled:true,state:{profiles:[profile]},captureConnection:()=>structuredClone(profile),runCaptured:async(_profile,fn)=>fn(),async *stream(){requests++;if(failure)throw failure;yield {type:'text-delta',text:'{"type":"fold","say":"","emotion":"neutral"}'};}};
@@ -21,6 +22,12 @@ async function setup(t,{missing=false}={}){
  if(view.actorKind==='user')view=await service.invoke('games.table.action',{tableId:view.tableId,expectedVersion:view.version,commandId:'user-call',action:{type:'call'}});
  return {service,economy,profile,view,requests:()=>requests,setFailure:value=>{failure=value;},setPersona:value=>{personaId=value;},onCommit:fn=>{afterCommit=fn;},beforeCommit:fn=>{beforeCommit=fn;},request:(options={})=>service.invoke('games.model.request',{tableId:view.tableId,expectedVersion:view.version,requestId:'model-action'},options)};
 }
+
+test('a subscription is refused before a game is created or a turn submitted',async t=>{
+ for(const subscription of [{kind:'antigravity',protocol:'antigravity-acp'},{kind:'claude-code',protocol:'claude-code'},{kind:'custom',protocol:'antigravity-acp'}]){
+  await assert.rejects(setup(t,{subscription}),{code:'GAME_CHAT_ROUTE_UNAVAILABLE'});
+ }
+});
 
 test('a changed model binding returns the authorized paused recovery view without changing the hand or funds',async t=>{
  const f=await setup(t),before=f.economy.table(f.view.tableId),accounts=structuredClone(f.view.accounts);f.profile.keyCiphertext='after';

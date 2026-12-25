@@ -1,3 +1,5 @@
+import {LocalAIProvider} from './local-ai-provider.mjs';
+import {LOCAL_PRESETS,isSubscription,subscriptionDraft} from './local-ai-capabilities.mjs';
 import {connectionIdentity} from './service-identity.mjs';
 import {defaultContextCapacity} from './context-capacity.mjs';
 import {randomUUID} from 'node:crypto';
@@ -11,6 +13,8 @@ import {profileEffort,validateProfileEffort,cleanModelCatalog} from './reasoning
 import {modelSystemForSearch,nativeSearchCapability} from './native-search.mjs';
 import {imageBudgetForMessages} from './model-images.mjs';
 import {ModelImageProbe} from './model-image-probe.mjs';
+// Leave the API preset catalog stable for consumers which enumerate every key-backed profile.
+const CHAT_PRESETS=Object.freeze([...MODEL_PRESETS,...LOCAL_PRESETS]);
 const turnCancelled=cause=>Object.assign(Error('对话已取消',cause?{cause}:undefined),{code:'ABORT_ERR'});
 const chatDisabled=()=>Object.assign(Error('联网聊天关闭'),{code:'R95_MODEL_DISABLED'});
 const cancelledTurn=signal=>signal?.reason?.cause?.code==='R95_MODEL_DISABLED'?signal.reason:turnCancelled();
@@ -18,9 +22,11 @@ export class ModelRouter{
   #imageProbes;
   #notifyBackgroundTurns;
   get supportsSubmissionLifecycle(){return true;}
-  constructor({codex,dataRoot,crypto,legacy=false,onChange=()=>{},notifyBackgroundTurns=true,onUsage=()=>{},onActivity=()=>{},audit=()=>{},fetchImpl,timeoutMs=110000,gameIdleTimeoutMs=120000,storeName='model-connections.json',presets=MODEL_PRESETS,protocols=API_PROTOCOLS,outputLimit=()=>8192,searchPolicy=()=>false,onNativeSearch=()=>{}}){
+  constructor({codex,dataRoot,crypto,localRuntime,legacy=false,onChange=()=>{},notifyBackgroundTurns=true,onUsage=()=>{},onActivity=()=>{},audit=()=>{},fetchImpl,timeoutMs=110000,gameIdleTimeoutMs=120000,storeName='model-connections.json',presets=CHAT_PRESETS,protocols=API_PROTOCOLS,outputLimit=()=>8192,searchPolicy=()=>false,onNativeSearch=()=>{}}){
     if(!Number.isSafeInteger(gameIdleTimeoutMs)||gameIdleTimeoutMs<1||gameIdleTimeoutMs>2147483647)throw RangeError('Invalid game model idle timeout');
     this.#notifyBackgroundTurns=notifyBackgroundTurns;
+    if(localRuntime?.allowedKinds)presets=presets.filter(p=>!isSubscription(p)||localRuntime.allowedKinds.includes(p.kind));
+    this.localAI=new LocalAIProvider({...localRuntime,dataRoot,audit});
     Object.assign(this,{codex,dataRoot,crypto,onChange,onActivity,audit,timeoutMs,gameIdleTimeoutMs,presets,protocols,outputLimit,searchPolicy,onNativeSearch});this.store=createSnapshotStorage(join(dataRoot,storeName));this.#imageProbes=new ModelImageProbe({dataRoot});this.enabled=false;this.activeTurns=0;this.turns=new Set();this.controllers=new Set();this.context=new AsyncLocalStorage();this.tail=Promise.resolve();this.transport=new ApiTransport({fetchImpl,onUsage,audit});
     this.ready=readJson(this.store,null).then(async value=>{await this.#imageProbes.ready;this.state=value??{version:1,activeId:legacy?'codex':null,profiles:legacy?[{id:'codex',kind:'codex',name:'本机 Codex 登录',protocol:'codex',baseUrl:'',model:codex.defaultModel,models:[]}]:[]};if(!value)await this.store.writeText(JSON.stringify(this.state));return this;});
   }
@@ -30,14 +36,16 @@ export class ModelRouter{
   get defaultModel(){return this.selected()?.model??'';}
   get currentName(){return this.selected()?.name??'尚未选择模型';}
   get currentKind(){return this.selected()?.kind??null;}
-  status(){return {enabled:this.enabled,model:this.defaultModel,provider:this.currentKind,name:this.currentName,busy:[...this.turns].some(turn=>turn.priority===0)};}
-  publicProfile(profile){return {id:profile.id,kind:profile.kind,name:profile.name,protocol:profile.protocol,baseUrl:profile.baseUrl,model:profile.model,models:profile.models??[],...(this.protocols===API_PROTOCOLS?{reasoningEffort:profileEffort(profile),contextTokens:profile.contextTokens??null,imageCapability:this.imageCapability(profile)}:{}),...(profile.region?{region:profile.region}:{}),...(supportsKimiCacheTtl(profile)?{kimiCacheTtl:profile.kimiCacheTtl==='1h'?'1h':'5m'}:{}),keyConfigured:!!profile.keyCiphertext};}
+  status(){return {enabled:this.enabled,model:this.defaultModel,provider:this.currentKind,name:this.currentName,busy:this.localAI.busy()||[...this.turns].some(turn=>turn.priority===0)};}
+  publicProfile(profile){return {...(isSubscription(profile)?{executable:profile.executable,local:this.localAI.status(profile)}:{}),id:profile.id,kind:profile.kind,name:profile.name,protocol:profile.protocol,baseUrl:profile.baseUrl,model:profile.model,models:profile.models??[],...(this.protocols===API_PROTOCOLS?{reasoningEffort:profileEffort(profile),contextTokens:profile.contextTokens??null,imageCapability:this.imageCapability(profile)}:{}),...(profile.region?{region:profile.region}:{}),...(supportsKimiCacheTtl(profile)?{kimiCacheTtl:profile.kimiCacheTtl==='1h'?'1h':'5m'}:{}),keyConfigured:!!profile.keyCiphertext};}
   view(){return {...this.status(),codexModel:this.codex.defaultModel,activeId:this.state.activeId,presets:this.presets,profiles:this.state.profiles.map(profile=>this.publicProfile(profile))};}
   async mutate(fn){const result=this.tail.then(async()=>{await this.ready;const previous=this.state,next=structuredClone(previous);const value=await fn(next);await this.store.writeText(JSON.stringify(next));this.state=next;this.onChange(this.view());return value??this.view();});this.tail=result.catch(()=>{});return result;}
   validateDraft(draft,previous=null){
     if(!draft||typeof draft!=='object'||Array.isArray(draft))throw Error('连接配置格式无效');const preset=this.presets.find(value=>value.kind===draft.kind);if(!preset)throw Error('请选择受支持的厂商');
     const model=String(draft.model??'').trim(),name=String(draft.name??preset.name).trim();if(!name||name.length>80||model.length>200)throw Error('连接名称或模型 ID 无效');
     if(typeof draft.key!=='undefined'&&typeof draft.key!=='string')throw Error('API Key 格式无效');if((draft.key??'').length>8192)throw Error('API Key 过长');
+    if(previous&&previous.kind!==draft.kind&&(isSubscription(previous)||isSubscription(draft)))throw Error('请单独新增本机订阅连接，避免改变原角色的计费方式');
+    if(isSubscription(draft))return subscriptionDraft(draft,previous,previous?.id??randomUUID(),name,model);
     const protocol=preset.kind==='codex'?'codex':draft.protocol??preset.protocol;if(protocol!=='codex'&&!this.protocols.includes(protocol))throw Error('接口协议无效');if(preset.kind!=='codex'&&protocol==='codex')throw Error('接口协议无效');
     const baseUrl=protocol==='codex'?'':apiBaseUrl(draft.baseUrl??preset.baseUrl);
     let keyCiphertext=previous?.baseUrl===baseUrl?previous.keyCiphertext:undefined;
@@ -60,18 +68,18 @@ export class ModelRouter{
     }
     return profile;
   }
-  unlocked(id){if([...this.turns].some(turn=>turn.priority===0&&(id===undefined||turn.profile.id===id||id===this.state.activeId)))throw Error('请等待当前对话完成后再修改或切换连接');}
+  unlocked(id){if(this.localAI.busy(id)||[...this.turns].some(turn=>turn.priority===0&&(id===undefined||turn.profile.id===id||id===this.state.activeId)))throw Error('请等待当前对话完成后再修改或切换连接');}
   cancelBackground(id){for(const turn of this.turns)if(turn.priority>0&&turn.profile.id===id)turn.controller.abort(turnCancelled());}
   async save(draft){return this.mutate(state=>{const previous=draft.id?state.profiles.find(profile=>profile.id===draft.id):null;if(draft.id&&!previous)throw Error('连接不存在');this.unlocked(previous?.id??'new');const profile=this.validateDraft(draft,previous);if(previous)this.cancelBackground(previous.id);const index=state.profiles.findIndex(value=>value.id===profile.id);if(index<0)state.profiles.push(profile);else state.profiles[index]=profile;return this.publicProfile(profile);});}
-  async remove(id){return this.mutate(state=>{this.unlocked(id);if(!state.profiles.some(profile=>profile.id===id))throw Error('连接不存在');this.cancelBackground(id);state.profiles=state.profiles.filter(profile=>profile.id!==id);if(state.activeId===id){state.activeId=null;this.setEnabled(false);}});}
-  materialize(profile){if(!profile||!profile.model)throw Error('请先选择连接并填写模型 ID');if(profile.kind==='codex')return {...profile};let key='';if(profile.keyCiphertext){try{key=this.crypto.decryptString(Buffer.from(profile.keyCiphertext,'base64'));}catch{throw Error('API Key 无法解密，请重新填写');}}if(!key&&!localEndpoint(profile.baseUrl))throw Error('请先填写 API Key');return {...profile,key};}
+  async remove(id){return this.mutate(async state=>{this.unlocked(id);const removed=state.profiles.find(p=>p.id===id);if(isSubscription(removed)){this.localAI.forget(removed);await this.localAI.sessions.clear({connectionId:id},true);}if(!state.profiles.some(profile=>profile.id===id))throw Error('连接不存在');this.cancelBackground(id);state.profiles=state.profiles.filter(profile=>profile.id!==id);if(state.activeId===id){state.activeId=null;this.setEnabled(false);}});}
+  materialize(profile){if(!profile||!profile.model)throw Error('请先选择连接并填写模型 ID');if(isSubscription(profile)){this.localAI.require(profile);return {...profile};}if(profile.kind==='codex')return {...profile};let key='';if(profile.keyCiphertext){try{key=this.crypto.decryptString(Buffer.from(profile.keyCiphertext,'base64'));}catch{throw Error('API Key 无法解密，请重新填写');}}if(!key&&!localEndpoint(profile.baseUrl))throw Error('请先填写 API Key');return {...profile,key};}
   async activate(id){return this.mutate(state=>{this.unlocked();const profile=state.profiles.find(value=>value.id===id);this.materialize(profile);if(state.activeId!==id)this.cancelBackground(state.activeId);state.activeId=id;if(this.codex.enabled)this.codex.setEnabled(false);});}
   setEnabled(value){if(value)this.materialize(this.selected());this.enabled=!!value;if(!this.enabled){for(const turn of this.turns)turn.controller.abort(turnCancelled(chatDisabled()));for(const controller of this.controllers)controller.abort();this.codex.setEnabled(false);}this.onChange(this.state?this.view():null);}
   listProviders(){return this.state.profiles.map(profile=>({id:profile.id,name:profile.name}));}
   listModels(id){const profile=this.state.profiles.find(value=>value.id===id);if(!profile)return [];return [...(profile.models??[]),...(profile.model&&!(profile.models??[]).some(value=>value.id===profile.model)?[{id:profile.model,name:profile.model}]:[])].map(model=>({...model,...(this.protocols===API_PROTOCOLS?{imageCapability:this.imageCapability({...profile,model:model.id})}:{})}));}
   resolveModelInfo(providerId,modelId){const profile=this.selected()?.id===providerId?this.selected():this.state.profiles.find(p=>p.id===providerId),effort=profileEffort(profile);return {reasoning:{efforts:effort?[{id:effort}]:[]}};}
   async runTurn(fn,signal,{background=false}={}){await this.ready;return this.scheduleTurn(this.selected(),fn,background?1:0,signal);}
-  resolveConnection(binding){const dedicated=binding?.enabled===true,profile=dedicated?this.state?.profiles.find(p=>p.id===binding.connectionId):this.selected();const error=!profile?(dedicated?'角色关联的聊天连接已删除，请重新选择':'尚未选择全局聊天连接'):profile.enabled===false?'角色关联的聊天连接已停用':profile.capabilities?.chat===false?'该连接不支持聊天':!profile.model?'聊天连接未设置模型':null;return {mode:dedicated?'character':'global',connectionId:profile?.id??binding?.connectionId??null,name:profile?.name??'',model:profile?.model??'',error};}
+  resolveConnection(binding){const dedicated=binding?.enabled===true,profile=dedicated?this.state?.profiles.find(p=>p.id===binding.connectionId):this.selected();const error=!profile?(dedicated?'角色关联的聊天连接已删除，请重新选择':'尚未选择全局聊天连接'):isSubscription(profile)&&!this.localAI.status(profile).subscriptionEligible?this.localAI.status(profile).message:profile.enabled===false?'角色关联的聊天连接已停用':profile.capabilities?.chat===false?'该连接不支持聊天':!profile.model?'聊天连接未设置模型':null;return {mode:dedicated?'character':'global',connectionId:profile?.id??binding?.connectionId??null,name:profile?.name??'',model:profile?.model??'',error};}
   resolveContextCapacity(binding){
     const profile=binding?.enabled?this.state?.profiles.find(p=>p.id===binding.connectionId):this.selected(),model=profile?.models?.find(m=>m.id===profile.model||m.model===profile.model);
     if(profile?.contextTokens)return {tokens:profile.contextTokens,source:'connection-setting',verified:false};
@@ -102,7 +110,7 @@ export class ModelRouter{
     // Capture every caller ALS (activity, privacy and budget), then select the
     // frozen connection inside that context. The lane pump belongs to whichever
     // request started it and must not lend that request's scope to queued work.
-    const execute=AsyncLocalStorage.bind(()=>this.context.run({profile:this.materialize(captured),signal},fn));
+    const execute=AsyncLocalStorage.bind(()=>this.context.run({profile:this.materialize(captured),signal,background:priority!==0},fn));
     return new Promise((resolve,reject)=>{
       const turn={profile:captured,execute,priority,signal,controller,resolve,reject,abort:()=>{
         const index=lane.queue.indexOf(turn);if(index<0)return;
@@ -131,6 +139,11 @@ export class ModelRouter{
     await this.ready;if(!this.enabled)throw Object.assign(Error('联网聊天已关闭'),{code:'R95_MODEL_DISABLED'});const profile=this.materialize(this.selected()),turnSignal=this.context.getStore()?.signal,signal=turnSignal&&options.signal?AbortSignal.any([turnSignal,options.signal]):turnSignal??options.signal;const idle=true,request=this.requestController(signal,options.gameBinding?this.gameIdleTimeoutMs:this.timeoutMs,{idle});
     const activityId='chat:'+randomUUID(),activity={id:activityId,kind:options.purpose==='cg-theme'?'cg-theme':'chat',purpose:options.purpose??'galgame',activityOriginId:options.activityOriginId};this.onActivity({...activity,active:true});
     try{
+      if(isSubscription(profile)){
+        yield* this.localAI.stream(profile,{...options,background:!!options.background||!!this.requestContext?.getStore()?.background||this.context.getStore()?.background===true,signal:request.controller.signal,onStreamActivity:request.reset});
+        request.controller.signal.throwIfAborted();
+        return;
+      }
       const selectedPolicy=(options.singleSubmission===true||options.gameBinding)?false:await this.searchPolicy({profile:this.publicProfile(profile),purpose:options.purpose??'galgame',activityOriginId:options.activityOriginId}),policy=selectedPolicy===true?{allowed:true}:selectedPolicy&&typeof selectedPolicy==='object'?selectedPolicy:{allowed:false},capability=nativeSearchCapability(profile);
       // Only policy grants tools. A private summary can reuse the prior
       // system wording without inheriting its search capability.
@@ -188,13 +201,42 @@ export class ModelRouter{
     }
   }
   draftProfile(draft){const previous=draft.id?this.state.profiles.find(profile=>profile.id===draft.id):null;return this.validateDraft(draft,previous);}
-  async fetchModels(draft){await this.ready;const profile=this.draftProfile({...draft,reasoningEffort:null});if(profile.kind==='codex')return cleanModelCatalog(await this.codex.fetchModels());const request=this.requestController(null,15000);try{return await this.transport.listModels({...this.materialize({...profile,model:profile.model||'model-list'})},request.controller.signal);}finally{request.dispose();}}
-  async test(draft){await this.ready;const profile=this.materialize(this.draftProfile(draft));if(profile.kind==='codex')throw Error('本机 Codex 请在 Galgame 手动开启聊天验证');const request=this.requestController();try{let output='';for await(const part of this.transport.stream(profile,{messages:[{role:'user',content:'请只回复：连接成功'}],maxTokens:2048,purpose:'connection-test',signal:request.controller.signal}))if(part.type==='text-delta')output+=part.text;return {ok:true,message:'连接成功',model:profile.model};}finally{request.dispose();}}
+  async testLocal(selection,confirm){
+    const {kind,id,model}=selection??{};
+    if(typeof confirm!=='function'||!isSubscription({kind})||
+      !id||!model||Object.keys(selection).some(k=>!['kind','id','model'].includes(k)))throw Error('需要单独确认已保存的本机连接');
+    await this.ready;
+    await this.tail;
+    const profile=this.state.profiles.find(p=>p.id===id&&p.kind===kind&&p.model===model);
+    if(!profile)throw Error('请先保存要测试的本机连接');
+    this.unlocked(id);
+    const proof=this.localAI.require(profile);
+    return this.scheduleTurn(profile,async()=>{
+      if(await confirm({kind,model})!==true)return {cancelled:true,attempts:0};
+      const now=this.state.profiles.find(p=>p.id===id);
+      if(!now||now.kind!==kind||now.model!==model||this.localAI.require(now)!==proof)throw Error('连接已变化，请重新检查');
+      const request=this.requestController(this.currentTurnSignal(),this.timeoutMs);
+      try{return await this.localAI.validateOnce(now,request.controller.signal)}
+      finally{request.controller.abort();request.dispose();}
+    },0);
+  }
+  async inspectLocal(draft){
+    await this.ready;
+    if(!isSubscription(draft))throw Error('请先选择本机订阅客户端');
+    const profile=this.draftProfile(draft);
+    return this.localAI.inspect(profile,!!draft.id&&profile.id===draft.id);
+  }
+  async fetchModels(draft){await this.ready;const profile=this.draftProfile({...draft,reasoningEffort:null});if(isSubscription(profile)){this.localAI.require(profile);return this.localAI.status(profile).models;}if(profile.kind==='codex')return cleanModelCatalog(await this.codex.fetchModels());const request=this.requestController(null,15000);try{return await this.transport.listModels({...this.materialize({...profile,model:profile.model||'model-list'})},request.controller.signal);}finally{request.dispose();}}
+  async test(draft){await this.ready;const profile=this.materialize(this.draftProfile(draft));if(isSubscription(profile))throw Error('本机订阅请在角色私聊中手动发送一次消息');if(profile.kind==='codex')throw Error('本机 Codex 请在 Galgame 手动开启聊天验证');const request=this.requestController();try{let output='';for await(const part of this.transport.stream(profile,{messages:[{role:'user',content:'请只回复：连接成功'}],maxTokens:2048,purpose:'connection-test',signal:request.controller.signal}))if(part.type==='text-delta')output+=part.text;return {ok:true,message:'连接成功',model:profile.model};}finally{request.dispose();}}
   async saveModels(id,models){return this.mutate(state=>{const profile=state.profiles.find(value=>value.id===id);if(profile)profile.models=cleanModelCatalog(models);});}
-  commitPrivateThread(requestId,metadata){return this.codex.commitPrivateThread?.(requestId,metadata);}
-  discardPrivateThread(requestId){return this.codex.discardPrivateThread?.(requestId);}
+  commitPrivateThread(requestId,metadata){if(this.localAI.sessions.has(requestId))return this.localAI.sessions.commit(requestId,metadata);return this.codex.commitPrivateThread?.(requestId,metadata);}
+  discardPrivateThread(requestId){if(this.localAI.sessions.has(requestId))return this.localAI.sessions.discard(requestId);return this.codex.discardPrivateThread?.(requestId);}
   markPrivateThreadsForDeletion(selector){return this.codex.markPrivateThreadsForDeletion?.(selector);}
-  deletePrivateThreads(selector){return this.codex.deletePrivateThreads?.(selector);}
+  async deletePrivateThreads(selector){await this.localAI.sessions.clear(selector);return this.codex.deletePrivateThreads?.(selector);}
   releasePrivateThreads(selector){return this.codex.releasePrivateThreads?.(selector);}
-  async close(){this.setEnabled(false);await this.codex.close?.();}
+  async close(){
+    this.setEnabled(false);
+    // Start Codex shutdown immediately. Even a failed close must drain local turns.
+    try{await this.codex.close?.();}finally{await this.localAI.settle();}
+  }
 }

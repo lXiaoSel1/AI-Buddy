@@ -13,6 +13,7 @@ import {createAttentionService,attentionAvailability} from './companion-attentio
 import {createMoodService,rebaseMoodSnapshot} from './companion-mood.mjs';
 import {createProactiveService} from './companion-proactive.mjs';
 import {createAutoService} from './companion-auto.mjs';
+import {isSubscriptionConnection} from './local-ai-capabilities.mjs';
 import {createPresentationState,assertSocialScope,sameSocialScope,socialScopeKey} from './companion-presentation-state.mjs';
 import {createActivityOriginRegistry} from './activity-origin.mjs';
 import {createFeedingService} from './companion-feeding.mjs';
@@ -129,7 +130,9 @@ export async function createCompanionR95({store,dataRoot,provider,memory,getCont
    }
    return {messageId,observed};
   }});
- const auto=createAutoService({store,now,dispatchTurn:dispatchAuto,cancelTurn:cancelAuto,getRuntimeState:({groupId,scope})=>runtime({...scope,channel:'app-group',conversationId:groupId})});
+ const auto=createAutoService({store,now,dispatchTurn:dispatchAuto,
+  eligible:(id,state)=>!isSubscriptionConnection(provider?.captureConnection?.(state.cards?.[id]?.modelBinding)),
+  cancelTurn:cancelAuto,getRuntimeState:({groupId,scope})=>runtime({...scope,channel:'app-group',conversationId:groupId})});
  function mealConversation(scope){const matches=c=>c?.characterId===scope.characterId&&c.personaId===scope.personaId&&c.lifeId===scope.lifeId,active=store.state.conversations[store.state.activeConversationId];return matches(active)?active.id:Object.values(store.state.conversations).find(matches)?.id??null;}
  const feeding=createFeedingService({dataRoot,now,audit,assertScope,rollbackPending:scope=>!!store.state.pendingLifeRollbacks?.[scope.characterId],mealConversation,store:feedingStore,
   canEvaluateMeal:()=>provider.enabled!==false,

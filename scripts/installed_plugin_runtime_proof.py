@@ -112,13 +112,13 @@ def validate_voice(value):
     require(isinstance(plan, dict) and plan.get('sourceId') == 'official' and text(plan.get('planId')) and text(plan.get('keyFingerprint')) and digest(plan.get('catalogSha256')), 'Voice production catalog/plan identity is missing')
     packages = plan.get('packages')
     require(isinstance(packages, list), 'Voice plan packages are missing')
-    for package_id, expected_digest in [('ai-buddy.voice-breeze', 'f976545531cd72ac72dd58a7364c61dcb2e0cd4a52321dad8ebde91032f377d3'), ('ai-buddy.voice-shared-runtime', '2a649fc210a00f20b5000d82ac56ba8a6e383c71947bc899880a9307ac90c06e')]:
+    for package_id, expected_digest in [('ai-buddy.voice-breeze', '28a085375025009f05c911865aa63f3240284c4fb92765932cf8d7f84dd3d53f'), ('ai-buddy.voice-shared-runtime', 'b7afbe2bb1ea271ad6bd75b22682ac97f26931cc8d1c33aa8453eec3872adb0d')]:
         found = [row for row in packages if isinstance(row, dict) and isinstance(row.get('manifest'), dict) and row['manifest'].get('id') == package_id]
-        require(len(found) == 1 and found[0]['manifest'].get('version') == '1.0.3' and found[0].get('archive', {}).get('sha256') == expected_digest, 'Latest official voice package identity differs')
+        require(len(found) == 1 and found[0]['manifest'].get('version') == '1.0.7' and found[0].get('archive', {}).get('sha256') == expected_digest, 'Latest official voice package identity differs')
         if package_id == 'ai-buddy.voice-breeze':
-            require(found[0]['manifest'].get('dependencies', {}).get('ai-buddy.voice-shared-runtime') == '1.0.3', 'Voice shared dependency must be exact')
+            require(found[0]['manifest'].get('dependencies', {}).get('ai-buddy.voice-shared-runtime') == '1.0.7', 'Voice shared dependency must be exact')
     require(isinstance(installed, dict) and all(installed.get(key) is True for key in ('installed', 'enabled', 'usable')) and installed.get('state') == 'ready', 'Voice did not install and enable successfully')
-    require((installed.get('id'), installed.get('sourceId'), installed.get('version'), installed.get('archiveSha256')) == ('ai-buddy.voice-breeze', 'official', '1.0.3', 'f976545531cd72ac72dd58a7364c61dcb2e0cd4a52321dad8ebde91032f377d3'), 'Enabled voice identity differs')
+    require((installed.get('id'), installed.get('sourceId'), installed.get('version'), installed.get('archiveSha256')) == ('ai-buddy.voice-breeze', 'official', '1.0.7', '28a085375025009f05c911865aa63f3240284c4fb92765932cf8d7f84dd3d53f'), 'Enabled voice identity differs')
 
 
 def validate_proof(proof, mode, expected_version, manifest_sha, package_sha, main_sha):

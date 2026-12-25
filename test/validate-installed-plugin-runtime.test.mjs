@@ -118,11 +118,15 @@ test('Bilibili no-download preflight still requires explicit host component evid
 });
 
 test('official voice gate requires current package plan and a usable enabled production authority',()=>{
+ assert.equal(OFFICIAL_VOICE_TARGET.version,'1.0.7');
+ assert.equal(OFFICIAL_VOICE_TARGET.digest,'28a085375025009f05c911865aa63f3240284c4fb92765932cf8d7f84dd3d53f');
+ assert.equal(OFFICIAL_VOICE_TARGET.sharedDigest,'b7afbe2bb1ea271ad6bd75b22682ac97f26931cc8d1c33aa8453eec3872adb0d');
  const v=OFFICIAL_VOICE_TARGET,plan={sourceId:'official',planId:'plan',keyFingerprint:'SHA256:trusted',catalogSha256:'f'.repeat(64),packages:[{manifest:{id:v.id,version:v.version,dependencies:{[v.sharedId]:v.version}},archive:{sha256:v.digest}},{manifest:{id:v.sharedId,version:v.version},archive:{sha256:v.sharedDigest}}]};
  const installed={id:v.id,version:v.version,sourceId:'official',archiveSha256:v.digest,installed:true,enabled:true,usable:true,state:'ready'};
  requireVoicePlan(plan);requireVoiceInstall(plan,installed);
  assert.throws(()=>requireVoicePlan({...plan,packages:plan.packages.slice(0,1)}),/shared/);
  assert.throws(()=>requireVoiceInstall(plan,{...installed,enabled:false}),/installed and enabled/);
  assert.throws(()=>requireVoiceInstall(plan,{...installed,version:'1.0.2'}),/1.0.2/);
+ assert.throws(()=>requireVoiceInstall(plan,{...installed,version:'1.0.3'}),/1.0.3/);
  assert.throws(()=>requireVoicePlan({...plan,sourceId:'legacy'}),/identity/);
 });

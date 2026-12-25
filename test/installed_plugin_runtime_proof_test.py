@@ -35,7 +35,7 @@ class RuntimeProofTests(unittest.TestCase):
         self.manifest_path.write_text(json.dumps(self.manifest), encoding='utf-8')
         identity = dict(root='E:/synthetic/installed', build='E:/synthetic/installed/builds/2.0.14', dataRoot='E:/synthetic/installed/local/data', version='2.0.14', processId=12345, installationRecordSha256='c' * 64, manifestSha256=hashlib.sha256(self.manifest_path.read_bytes()).hexdigest(), appPackageSha256='a' * 64, mainSha256='b' * 64, codeDirectorySha256='d' * 64, codeFiles=[dict(path='main.cjs', bytes=4, sha256='b' * 64)])
         self.runtime = dict(schemaVersion=1, kind='installed-plugin-runtime-release-gate', scope='synthetic isolated validation only', fixture='SYNTHETIC RECEIPTS ONLY: no app ever ran', passed=True, expectedVersion='2.0.14', mode='install', identityBefore=identity, identityAfter=deepcopy(identity), rows=[self.row(target) for target in TARGETS])
-        self.runtime['voice'] = dict(passed=True, id='ai-buddy.voice-breeze', plan=dict(sourceId='official', planId='synthetic-voice-plan', keyFingerprint='SHA256:synthetic-only', catalogSha256='f' * 64, packages=[dict(manifest=dict(id='ai-buddy.voice-breeze', version='1.0.3', dependencies={'ai-buddy.voice-shared-runtime': '1.0.3'}), archive=dict(sha256='f976545531cd72ac72dd58a7364c61dcb2e0cd4a52321dad8ebde91032f377d3')), dict(manifest=dict(id='ai-buddy.voice-shared-runtime', version='1.0.3'), archive=dict(sha256='2a649fc210a00f20b5000d82ac56ba8a6e383c71947bc899880a9307ac90c06e'))]), installed=dict(id='ai-buddy.voice-breeze', version='1.0.3', sourceId='official', installed=True, enabled=True, usable=True, state='ready', archiveSha256='f976545531cd72ac72dd58a7364c61dcb2e0cd4a52321dad8ebde91032f377d3'))
+        self.runtime['voice'] = dict(passed=True, id='ai-buddy.voice-breeze', plan=dict(sourceId='official', planId='synthetic-voice-plan', keyFingerprint='SHA256:synthetic-only', catalogSha256='f' * 64, packages=[dict(manifest=dict(id='ai-buddy.voice-breeze', version='1.0.7', dependencies={'ai-buddy.voice-shared-runtime': '1.0.7'}), archive=dict(sha256='28a085375025009f05c911865aa63f3240284c4fb92765932cf8d7f84dd3d53f')), dict(manifest=dict(id='ai-buddy.voice-shared-runtime', version='1.0.7'), archive=dict(sha256='b7afbe2bb1ea271ad6bd75b22682ac97f26931cc8d1c33aa8453eec3872adb0d'))]), installed=dict(id='ai-buddy.voice-breeze', version='1.0.7', sourceId='official', installed=True, enabled=True, usable=True, state='ready', archiveSha256='28a085375025009f05c911865aa63f3240284c4fb92765932cf8d7f84dd3d53f'))
         self.update = deepcopy(self.runtime)
         self.update['mode'] = 'upgrade-plugin'
         row = self.row(TARGETS[0])
@@ -75,7 +75,7 @@ class RuntimeProofTests(unittest.TestCase):
 
     def test_wrong_voice_version_digest_or_enable_cannot_pass(self):
         original = deepcopy(self.runtime['voice'])
-        for field, value in [('version', '1.0.2'), ('enabled', False), ('usable', False), ('archiveSha256', '0' * 64)]:
+        for field, value in [('version', '1.0.2'), ('version', '1.0.3'), ('enabled', False), ('usable', False), ('archiveSha256', '0' * 64)]:
             with self.subTest(field=field):
                 self.runtime['voice'] = deepcopy(original)
                 self.runtime['voice']['installed'][field] = value

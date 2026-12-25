@@ -203,8 +203,8 @@ test('G1: the 插件 group comes from installed plugins with a page, Bilibili an
 
 test('A1 / A2 / G1: short English sidebar names, one name for Extensions, footer full text on hover',async()=>{
  const dashboard=await read('src/dashboard.mjs'),en=JSON.parse(await read('src/locales/en.json'));
- for(const pair of ["nav('商店与背包','Shop & backpack')","nav('动作展示','Actions')","nav('扩展中心','Extensions')","nav('API 配置','API')","nav('Token 检测','Token check')","nav('通用设置','Settings')","nav('插件','Plugins')"])assert.ok(dashboard.includes(pair),pair);
- assert.equal(en['扩展中心'],'Extensions');assert.ok(!Object.values(en).some(value=>/Extension center/i.test(value)));
+ for(const pair of ["nav('商店与背包','Shop & backpack')","nav('动作展示','Actions')","nav('扩展中心','Extensions')","nav('AI 连接','AI connections')","nav('Token 检测','Token check')","nav('通用设置','Settings')","nav('插件','Plugins')"])assert.ok(dashboard.includes(pair),pair);
+ assert.equal(en['AI 连接'],'AI connections');assert.equal(en['扩展中心'],'Extensions');assert.ok(!Object.values(en).some(value=>/Extension center/i.test(value)));
  assert.match(dashboard,/title:line\+'\\n'\+sub,onClick/);assert.match(dashboard,/className:'side-status-row',key,title:label\+' · '\+value/);
  assert.match(dashboard,/pluginPageEntries\(pluginRecords,pluginDisplayName\)/);assert.match(dashboard,/if\(id\.startsWith\('ext:'\)\)/);
  // A2: social rows say connection and activity, not only whether the runtime loaded

@@ -1,3 +1,4 @@
+import {isSubscriptionConnection} from '../local-ai-capabilities.mjs';
 import {contextFailure,plain} from './trusted-context.mjs';
 
 const credentialFields=/^(?:key|api[-_]?key|keyCiphertext|authorization|access[-_]?token|refresh[-_]?token|password|credentials?|env)$/i;
@@ -20,6 +21,7 @@ export function createModelReferenceBroker({getProvider}={}){
     const provider=getProvider();if(!provider||typeof provider.captureConnection!=='function'||typeof provider.runCaptured!=='function'||typeof provider.stream!=='function')throw contextFailure('Core model service is unavailable','BUDDY_SERVICE_UNAVAILABLE');
     await provider.ready;await check();const captured=provider.captureConnection({enabled:true,connectionId:payload.connectionRef});
     if(!captured||captured.id!==payload.connectionRef)throw contextFailure('Referenced model connection no longer exists','BUDDY_MODEL_CONNECTION_DENIED');
+    if(isSubscriptionConnection(captured))throw contextFailure('This connection only supports direct private chat','BUDDY_MODEL_CONNECTION_DENIED');
     // The snapshot may contain encrypted credentials. It remains in this closure,
     // never in a plugin event, context, request receipt or serialized return value.
     const publicConnection={id:captured.id,kind:captured.kind,model:captured.model},parts=[];

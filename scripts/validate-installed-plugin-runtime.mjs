@@ -11,7 +11,7 @@ export const OFFICIAL_TARGETS = Object.freeze([
   {target: 'qq', id: 'ai-buddy.qq-connect', packageName: '@ai-buddy/qq-connect', version: '2.0.10', digest: 'c58110307866f15a309bbb9ad2839e521ea61caf897bc7666e0353f582545a6d'},
   {target: 'card-games', id: 'ai-buddy.card-games', packageName: '@ai-buddy/card-games', version: '1.1.5', digest: '7f2c6dcfff0bd3a2e0ad602fea03c1361490914e4764821b374bdd59f7eb086d'},
 ].map(Object.freeze));
-export const OFFICIAL_VOICE_TARGET = Object.freeze({id:'ai-buddy.voice-breeze',version:'1.0.3',digest:'f976545531cd72ac72dd58a7364c61dcb2e0cd4a52321dad8ebde91032f377d3',sharedId:'ai-buddy.voice-shared-runtime',sharedDigest:'2a649fc210a00f20b5000d82ac56ba8a6e383c71947bc899880a9307ac90c06e'});
+export const OFFICIAL_VOICE_TARGET = Object.freeze({id:'ai-buddy.voice-breeze',version:'1.0.7',digest:'28a085375025009f05c911865aa63f3240284c4fb92765932cf8d7f84dd3d53f',sharedId:'ai-buddy.voice-shared-runtime',sharedDigest:'b7afbe2bb1ea271ad6bd75b22682ac97f26931cc8d1c33aa8453eec3872adb0d'});
 export function requireVoicePlan(plan){
   const target=OFFICIAL_VOICE_TARGET,packages=plan?.packages;
   assert.ok(plan?.sourceId==='official'&&plan.planId&&hex(plan.catalogSha256)&&plan.keyFingerprint&&Array.isArray(packages),'Production voice catalog/plan identity is missing');

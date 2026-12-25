@@ -2,6 +2,13 @@
   "schemaVersion": 1,
   "kind": "ai-buddy-public-host-tests",
   "retainedTestFiles": [
+    "test/google-group-service.test.mjs",
+    "test/google-group-turn.test.mjs",
+    "test/official-local-clients.test.mjs",
+    "test/local-ai-scopes.test.mjs",
+    "test/local-ai-status.test.mjs",
+    "test/local-ai-subscription.test.mjs",
+    "test/local-ai-trial.test.mjs",
     "test/monitor-startup-stop.test.mjs",
     "test/bili-vision-output-budget.test.mjs",
     "test/component-navigation.test.mjs",
@@ -595,6 +602,8 @@
     "test/voice-cloud-http-r3.test.mjs"
   ],
   "retainedSupportFiles": [
+    "test/fixtures/local-ai-peer.mjs",
+    "test/support/local-ai-trial.mjs",
     "test/support/round2-network-electron.mjs",
     "test/support/round2-network-electron.cjs",
     "test/fixtures/official-registration/community-catalog.json",

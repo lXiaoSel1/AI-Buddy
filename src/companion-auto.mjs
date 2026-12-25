@@ -8,7 +8,7 @@ import {socialSettings} from './companion-proactive.mjs';
 import {attentionAvailability} from './companion-attention.mjs';
 
 const copy=value=>copyCompanionValue(value),sameMembers=(a,b)=>a.length===b.length&&a.every((id,index)=>id===b[index]);
-export function createAutoService({store,now=()=>Date.now(),dispatchTurn,cancelTurn=async()=>{},getRuntimeState=()=>({})}={}){
+export function createAutoService({store,now=()=>Date.now(),dispatchTurn,eligible=()=>true,cancelTurn=async()=>{},getRuntimeState=()=>({})}={}){
  const flights=new Map();
  const memory=new Map(),archive=store.archive??{get:(namespace,id)=>memory.get(JSON.stringify([namespace,id]))??null,putMany:rows=>{for(const row of rows)memory.set(JSON.stringify([row.namespace,row.id]),copy(row.value));}};
  const mutate=(fn,options)=>store.mutate((state,tx)=>{
@@ -36,7 +36,7 @@ export function createAutoService({store,now=()=>Date.now(),dispatchTurn,cancelT
  function groupView(groupId,{renderer=false}={}){
   const group=groupOf(store.state,groupId);
   const auto=renderer?copyGroupAutoProgress(store,groupId,group.auto):copySession(groupId,group.auto);
-  return {groupId,enabled:socialSettings(store.state).auto,auto,members:copy(group.memberIds)};
+  return {groupId,enabled:socialSettings(store.state).auto,auto,members:group.memberIds.filter(id=>eligible(id,store.state))};
  }
  function autoOf(state,id){const group=groupOf(state,id);if(!group.auto)throw socialError('AUTO_NOT_STARTED','Auto尚未启动');return {group,auto:group.auto};}
  function retire(groupId,auto,reason,tx,status){
@@ -47,11 +47,12 @@ export function createAutoService({store,now=()=>Date.now(),dispatchTurn,cancelT
  }
  // This decision runs synchronously inside the store queue, before any archive
  // copy. A skipped wait leaves the state untouched; transitions still mutate.
+ const validMembers=(group,auto,state)=>sameMembers(group.memberIds,auto.groupMemberSnapshot)&&auto.members.every(id=>eligible(id,state));
  function nextDecision(state,groupId){
   const {group,auto}=autoOf(state,groupId);assertSocialScope(state,auto.scope);
   if(auto.status!=='active')return {skipped:auto.status};
   if(!socialSettings(state).auto)return {change:'disabled'};
-  if(!sameMembers(group.memberIds,auto.groupMemberSnapshot))return {change:'members-changed'};
+  if(!validMembers(group,auto,state))return {change:'members-changed'};
   if(auto.pending)return {skipped:'pending',requestId:auto.pending.requestId};
   if(attentionAvailability(state,now()).doNotDisturb)return {change:'do-not-disturb'};
   const runtime=getRuntimeState({groupId,scope:{...auto.scope}})??{};
@@ -86,9 +87,11 @@ export function createAutoService({store,now=()=>Date.now(),dispatchTurn,cancelT
     // negative archive lookup is in flight. Recheck inside the write queue.
     if(lookup&&archive.authorizationRevision!==revision)return authorizationChanged;
     if(group.auto&&['active','paused'].includes(group.auto.status))throw socialError('AUTO_ALREADY_RUNNING','请先结束现有Auto');
-    const members=memberIds??group.memberIds;
-    if(!Array.isArray(members)||!members.length||new Set(members).size!==members.length||members.some(id=>!group.memberIds.includes(id)))
+    const requested=memberIds??group.memberIds;
+    if(!Array.isArray(requested)||!requested.length||new Set(requested).size!==requested.length||requested.some(id=>!group.memberIds.includes(id)))
      throw socialError('AUTO_MEMBERS_INVALID','请选择有效的当前成员');
+    const members=requested.filter(id=>eligible(id,state));
+    if(!members.length)throw socialError('AUTO_MEMBERS_INVALID','本机订阅角色不能参加 Auto，请选择其他成员。');
     if(group.auto){if(group.auto.pending)retire(groupId,group.auto,'superseded-by-new-explicit-authorization',tx,'unknown');group.autoHistory??=[];if(!group.autoHistory.some(row=>row.id===group.auto.id))group.autoHistory.push(copy(group.auto));archiveHistory(group,tx);}
     group.auto={schemaVersion:1,id:'auto-'+randomUUID(),authorizationId,scope:copy(scope),mode,roundLimit:mode==='rounds'?rounds:null,members:[...members],groupMemberSnapshot:[...group.memberIds],roundIndex:0,opportunityIndex:0,...(!tx?.records?{completed:{}}:{}),status:'active',generation:(group.auto?.generation??0)+1,createdAt:now(),pending:null};if(tx?.records)tx.records.define(groupAutoNamespace('completed'),groupAutoOwner(groupId,group.auto.id),{at:groupAutoPath(groupId,group.auto.id,'completed')});
     save(group,groupId,null,'autoAuthorizations',authorizationId,{id:group.auto.id,at:now()},tx);
@@ -119,7 +122,7 @@ export function createAutoService({store,now=()=>Date.now(),dispatchTurn,cancelT
    return mutate((state,tx)=>{const auto=state.groups?.[groupId]?.auto,pending=auto?.pending;if(!pending||pending.requestId!==requestId||pending.generation!==auto.generation||auto.status==='ended'||find(auto,groupId,auto.id,'retiredRequests',requestId,tx))return {stale:true};pending.status='failed';pending.failedAt=now();auto.status='paused';auto.pauseReason='request-failed';auto.error={at:now(),message:String(error?.message??error??'Group request failed').slice(0,500)};return {failed:true,auto:copySession(groupId,auto,tx)};});
   },
   async retryOpportunity({groupId,requestId,characterId}={}){
-   return mutate((state,tx)=>{const {group,auto}=autoOf(state,groupId);assertSocialScope(state,auto.scope);const pending=auto.pending;if(auto.status!=='paused'||pending?.status!=='failed'||pending.requestId!==requestId||pending.characterId!==characterId||pending.generation!==auto.generation||find(auto,groupId,auto.id,'retiredRequests',requestId,tx))throw socialError('AUTO_REQUEST_STALE','只能重试当前失败成员的请求');if(!sameMembers(group.memberIds,auto.groupMemberSnapshot))throw socialError('AUTO_MEMBERS_CHANGED','群成员已变化，请重新启动Auto');if(!socialSettings(state).auto)throw socialError('AUTO_DISABLED','Auto已关闭');const life=state.lives?.[characterId];if(life?.id!==pending.lifeId||life.operationId!==pending.operationId)throw socialError('AUTO_STALE_LIFE','Auto成员人生已变化');pending.status='dispatched';pending.retryCount=(pending.retryCount??0)+1;pending.retriedAt=now();delete auto.error;return copy(pending);});
+   return mutate((state,tx)=>{const {group,auto}=autoOf(state,groupId);assertSocialScope(state,auto.scope);const pending=auto.pending;if(auto.status!=='paused'||pending?.status!=='failed'||pending.requestId!==requestId||pending.characterId!==characterId||pending.generation!==auto.generation||find(auto,groupId,auto.id,'retiredRequests',requestId,tx))throw socialError('AUTO_REQUEST_STALE','只能重试当前失败成员的请求');if(!validMembers(group,auto,state))throw socialError('AUTO_MEMBERS_CHANGED','群成员已变化，请重新启动Auto');if(!socialSettings(state).auto)throw socialError('AUTO_DISABLED','Auto已关闭');const life=state.lives?.[characterId];if(life?.id!==pending.lifeId||life.operationId!==pending.operationId)throw socialError('AUTO_STALE_LIFE','Auto成员人生已变化');pending.status='dispatched';pending.retryCount=(pending.retryCount??0)+1;pending.retriedAt=now();delete auto.error;return copy(pending);});
   },
   commitOpportunityDraft,
   async commitOpportunity(args){
@@ -130,7 +133,7 @@ export function createAutoService({store,now=()=>Date.now(),dispatchTurn,cancelT
    });
   },
   async pauseForUser({groupId}={}){return mutate((state,tx)=>{const {auto}=autoOf(state,groupId);if(auto.status==='ended')return copySession(groupId,auto,tx);auto.status='paused';auto.pauseReason='user-spoke';auto.pausedAt=now();return copySession(groupId,auto,tx);});},
-  async continue({groupId,resumeFromNext=false,requestId}={}){return mutate((state,tx)=>{const {group,auto}=autoOf(state,groupId);assertSocialScope(state,auto.scope);if(auto.status!=='paused')throw socialError('AUTO_NOT_PAUSED','Auto不在暂停状态');if(auto.pending){if(!resumeFromNext)throw socialError('AUTO_RECONCILE_REQUIRED','请先核对未完成的Auto请求，不能自动重发');if(auto.pending.status!=='unknown'||auto.pending.requestId!==requestId)throw socialError('AUTO_REQUEST_STALE','原请求已经变化');if(!sameMembers(group.memberIds,auto.groupMemberSnapshot))throw socialError('AUTO_MEMBERS_CHANGED','群成员已变化，请重新启动Auto');if(!socialSettings(state).auto)throw socialError('AUTO_DISABLED','Auto已关闭');retire(groupId,auto,'user-confirmed-skip-unknown',tx,'unknown');auto.generation++;auto.opportunityIndex++;if(auto.opportunityIndex>=auto.members.length){auto.opportunityIndex=0;auto.roundIndex++;}if(auto.mode==='rounds'&&auto.roundIndex>=auto.roundLimit){auto.status='ended';auto.endedReason='round-limit';auto.endedAt=now();return copySession(groupId,auto,tx);}}if(!sameMembers(group.memberIds,auto.groupMemberSnapshot))throw socialError('AUTO_MEMBERS_CHANGED','群成员已变化，请重新启动Auto');if(!socialSettings(state).auto)throw socialError('AUTO_DISABLED','Auto已关闭');auto.status='active';delete auto.pauseReason;return copySession(groupId,auto,tx);});},
+  async continue({groupId,resumeFromNext=false,requestId}={}){return mutate((state,tx)=>{const {group,auto}=autoOf(state,groupId);assertSocialScope(state,auto.scope);if(auto.status!=='paused')throw socialError('AUTO_NOT_PAUSED','Auto不在暂停状态');if(auto.pending){if(!resumeFromNext)throw socialError('AUTO_RECONCILE_REQUIRED','请先核对未完成的Auto请求，不能自动重发');if(auto.pending.status!=='unknown'||auto.pending.requestId!==requestId)throw socialError('AUTO_REQUEST_STALE','原请求已经变化');if(!validMembers(group,auto,state))throw socialError('AUTO_MEMBERS_CHANGED','群成员已变化，请重新启动Auto');if(!socialSettings(state).auto)throw socialError('AUTO_DISABLED','Auto已关闭');retire(groupId,auto,'user-confirmed-skip-unknown',tx,'unknown');auto.generation++;auto.opportunityIndex++;if(auto.opportunityIndex>=auto.members.length){auto.opportunityIndex=0;auto.roundIndex++;}if(auto.mode==='rounds'&&auto.roundIndex>=auto.roundLimit){auto.status='ended';auto.endedReason='round-limit';auto.endedAt=now();return copySession(groupId,auto,tx);}}if(!validMembers(group,auto,state))throw socialError('AUTO_MEMBERS_CHANGED','群成员已变化，请重新启动Auto');if(!socialSettings(state).auto)throw socialError('AUTO_DISABLED','Auto已关闭');auto.status='active';delete auto.pauseReason;return copySession(groupId,auto,tx);});},
   async stop({groupId,reason='user-stopped'}={}){let retired;const result=await mutate((state,tx)=>{const {auto}=autoOf(state,groupId);if(auto.status==='ended'&&!auto.pending)return copySession(groupId,auto,tx);retired=retire(groupId,auto,reason,tx);auto.status='ended';auto.endedReason=reason;auto.endedAt=now();auto.generation++;return copySession(groupId,auto,tx);});if(retired)try{await cancelTurn({...retired,groupId});}catch(error){await mutate((state,tx)=>{const {auto}=autoOf(state,groupId),row=find(auto,groupId,auto.id,'retiredRequests',retired.requestId,tx);if(row)save(auto,groupId,auto.id,'retiredRequests',retired.requestId,{...row,status:'unknown',cancellationError:String(error.message).slice(0,500)},tx);});throw error;}return result;},
   async membersChanged({groupId}={}){return api.stop({groupId,reason:'members-changed'});},
   async recover(){return mutate(state=>{for(const group of Object.values(state.groups??{})){const auto=group.auto;if(auto&&auto.status!=='ended'){auto.status='paused';auto.pauseReason='restart';if(auto.pending)auto.pending.status='unknown';}}});},

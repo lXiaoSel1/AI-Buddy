@@ -1,3 +1,4 @@
+import {isSubscriptionConnection} from '../local-ai-capabilities.mjs';
 import {parseModelResponseObject} from './model-response-object.mjs';
 import {validFullReadingUnderstanding,parseFullReadingUnderstanding,normalizedFullReadingResponse} from './bili-full-reading.mjs';
 import {fullReadingAuthority,fullReadingModel,assertFullReadingModel} from './bili-full-reading-authority.mjs';
@@ -182,7 +183,7 @@ export function createSocialPluginBroker({dataRoot,accounts,transport,bridge,get
    const token=randomUUID(),a=accounts.list().find(a=>a.pluginId===identity.packageName&&a.enabled);
    if(kind==='plugin-background'&&a?.activityApprovalRequired)throw fail('PLUGIN_ACTIVITY_DENIED');
    management.set(token,{pluginId:identity.pluginId,expiresAt:now()+300000,kind:context.authority.kind,action:context.authority.action});
-   const modelProfiles=getProvider()?.state?.profiles??[];let onboarding;
+   const modelProfiles=(getProvider()?.state?.profiles??[]).filter(p=>!isSubscriptionConnection(p));let onboarding;
    if(payload.setupAction){
     const permitted={open:'onboarding.open',contacts:'onboarding.contacts',complete:identity.packageName==='@ai-buddy/bilibili-companion'?'settings.update':'setup.finish'};
     // QQ 2.0.2 switches resume-on-start from its status card; it records the same autoResume as setup.finish.
@@ -231,7 +232,7 @@ export function createSocialPluginBroker({dataRoot,accounts,transport,bridge,get
   let selected={};
   if(kind.startsWith('bilibili')&&payload.modelConnectionRef){
    const profile=getProvider().captureConnection({enabled:true,connectionId:payload.modelConnectionRef});
-   if(!profile||profile.id!==payload.modelConnectionRef||profile.enabled===false)throw fail('R95_CONNECTION_UNAVAILABLE');
+   if(!profile||profile.id!==payload.modelConnectionRef||profile.enabled===false||isSubscriptionConnection(profile))throw fail('R95_CONNECTION_UNAVAILABLE');
    selected={modelConnectionRef:profile.id,modelFingerprint:hash(profile)};
   }
   const row=await createContext(identity,payload.characterId,a,{public:kind==='bilibili-public-comment',...selected});
@@ -422,6 +423,7 @@ export function createSocialPluginBroker({dataRoot,accounts,transport,bridge,get
   if(row.channel==='bilibili')await requireBilibiliLogin(row.account,{signal,check});
   await checkLease(row,payload,{signal});
   const connectionRef=row.modelConnectionRef??row.connectionRef;
+  if(isSubscriptionConnection(getProvider()?.captureConnection?.({enabled:true,connectionId:connectionRef})))throw fail('R95_CONNECTION_UNAVAILABLE');
   if(payload.connectionRef&&payload.connectionRef!==connectionRef)throw fail('R95_CONNECTION_UNAVAILABLE','Selected activity model differs from the current character binding');
   if(vision&&(row.channel!=='bilibili'||identity.packageName!=='@ai-buddy/bilibili-companion'||!visionReady()))throw fail('BILI_VISION_UNAVAILABLE');
   if(vision){const capability=imageCapability(getProvider?.()?.captureConnection?.({enabled:true,connectionId:connectionRef}));if(!capability.supported)throw fail(capability.reason);if(typeof payload.readingId!=='string'||typeof payload.stepId!=='string'||!['overview','segment','zoom','summary'].includes(payload.stepKind))throw fail('BILI_VISION_STEP_INVALID');}

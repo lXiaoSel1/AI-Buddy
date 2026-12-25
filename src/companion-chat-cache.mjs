@@ -1,3 +1,4 @@
+import {isSubscription} from './local-ai-capabilities.mjs';
 import {createHash,randomUUID} from 'node:crypto';
 import {privateWireMessage} from './companion-prompt-parts.mjs';
 import {estimateMemoryTokens} from './companion-memory.mjs';
@@ -8,7 +9,7 @@ import {boundedPrivateText,estimatePrivateMessageTokens,privateTokenRatio,update
 export const cacheHash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
 export function privateCacheScope(connection,{characterId,conversationId,personaId},life){
- const native=connection.kind==='codex';
+ const native=connection.kind==='codex'||isSubscription(connection);
  const endpoint=native?null:new URL(connection.baseUrl);
  const identity=[connection.id,connection.kind,connection.protocol,endpoint?.origin,endpoint?.pathname,connection.model,connection.kimiCacheTtl??'5m'];
  if(native)identity.push(connection.reasoningEffort??null);
