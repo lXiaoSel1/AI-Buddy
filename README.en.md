@@ -17,25 +17,23 @@
 **AI Buddy app** (this repository) · [Bilibili Companion plugin](https://github.com/lXiaoSel1/AI-Buddy-Bilibili) · [QQ Connect plugin](https://github.com/lXiaoSel1/AI-Buddy-QQ) · [Card Games plugin](https://github.com/lXiaoSel1/AI-Buddy-Card-Games) · [Voice plugins](https://github.com/lXiaoSel1/AI-Buddy-Voice)
 
 <!-- ai-buddy-source-version: 2.1.2 -->
-**Current release: [v2.1.1](https://github.com/lXiaoSel1/ai-buddy/releases/tag/v2.1.1)** · What changed in this version:
+**Current release [v2.1.2](https://github.com/lXiaoSel1/ai-buddy/releases/tag/v2.1.2)** · [Local connection and voice setup](docs/RELEASE-2.1.2.en.md)
 
-- **A new Galgame stage**: private and group chats use a large stage, with the portrait standing in the scene, the dialogue box along the bottom, and replies shown sentence by sentence. Each of the 11 characters has 22 expressions that change with her lines. If you prefer the old look, switch back to "Classic" in settings. Chat history loads page by page, and character cards, conversations and chat history are now stored in local SQLite.
-- **[Cloud voice](#cloud-voice) built into the app**: set up the MiniMax account and each character's voice under "Companion › Cloud voice" in the sidebar, with no local voice plugin and no GPU; speech recognition is prepared separately, and installed local voice plugins keep working.
-- **Private chats use less quota**: older turns fold into a rolling summary, requests from the same private chat can hit the provider's cache, and private chats over local Codex keep using one Codex thread. See [Private-chat context and caching](#private-chat-context-and-caching).
-- **More robust**: saving, restoring and background saves no longer block the interface; a meal eaten while online chat is off gets its affection once chat is turned back on; and plugins no longer hang on exit until they are forced to stop after 30 seconds.
-- **Bilibili Companion 2.0.18**: subtitles offset by a whole number of hours are corrected automatically, and a track that does not fit is skipped; a viewing paused before a plugin update can be finished after it.
+- **Chat with characters using your Google subscription.** Select Local Antigravity under AI connections → Local AI. This release supports the official Antigravity CLI 1.6.4 on Windows x64 with a personal Google AI Ultra plan and Gemini Helium. Turn off **Use AI Credits** in the official client. If verification fails, the app stops without switching to an API.
+- **You start each group turn.** Keep one Google subscription character unmuted. That character responds first when you send a message or advance once while idle. Choose Continue for the other characters. Auto and retries cannot trigger another Google request.
+- **[Local voice 1.0.7](https://github.com/lXiaoSel1/AI-Buddy-Voice/releases/tag/v1.0.7)** reads private and group replies aloud. Breeze 2 improves GPU memory use and warm starts. GPT-SoVITS V5 Turbo uses Vulkan and FP16 and reduces dropped syllables at the start of short Chinese lines.
 
-For earlier versions see [Release history](#release-history) at the end; the full notes for this version are in the [2.1.0 release notes](docs/RELEASE-2.1.0.en.md).
+On 2.1.1, check for an app update in **General Settings → Local Installation**. To add voice, open **Extensions → Discover**. For existing voice plugins use **Updates and maintenance**. Update both engines if you have both. Models download on demand and shared components install automatically.
 
-> **2.0.18 has been superseded by 2.1.0**: the two are identical apart from the version number. If you have 2.0.18, upgrade straight to 2.1.0.
+[Release history](#release-history) · [Voice installation and GPU requirements](https://github.com/lXiaoSel1/AI-Buddy-Voice/blob/v1.0.7/README.md)
 
 ## Online installer (recommended)
 
-**Application version 2.1.0.** Extensions currently offers Bilibili Companion 2.0.18, QQ Connect 2.0.10, Card Games 1.1.5, and the Breeze and GPT-SoVITS voice plugins 1.0.3.
+**AI Buddy 2.1.2** supports local voice 1.0.7. Install the voice engines and models separately in Extensions.
 
-[Download the Windows x64 installer 2.1.1](https://github.com/lXiaoSel1/AI-Buddy/releases/download/v2.1.1/AI-Buddy-Setup-2.1.1-win-x64.exe) → choose 30fps / 60fps and characters → it downloads, verifies and installs. The same installer adds characters, repairs files and upgrades.
+[Download the Windows x64 installer 2.1.2](https://github.com/lXiaoSel1/AI-Buddy/releases/download/v2.1.2/AI-Buddy-Setup-2.1.2-win-x64.exe) → choose 30fps / 60fps and characters → it downloads, verifies and installs. The same installer adds characters, repairs files and upgrades.
 
-The installer is about 50 MiB. Every character takes about **1.53 GiB** to download at 30fps or **1.95 GiB** at 60fps; fewer characters download less. For what to do after the first launch, see the [Quick start](#quick-start) below.
+The installer is about 50 MiB. All 11 characters together take about **1.53 GiB** to download at 30fps or **1.95 GiB** at 60fps; fewer characters download less. For what to do after the first launch, see the [Quick start](#quick-start) below.
 
 The app itself is free. Chat and CG drawing use model services you configure yourself, and those providers may charge you.
 
@@ -64,7 +62,7 @@ AI Buddy (AI 酱) is a Windows desktop app. It only reads your local AI-tool log
 
 Five steps get you from the installer to your first chat. The orange numbers in the pictures mark where to click. The [illustrated quick start](docs/QUICKSTART.en.md) covers each step in more detail, including importing an old save, choosing a model and connecting plugin accounts. Steps 2–5 show the Chinese interface; switch the language under **Settings** in the sidebar, and the buttons sit in the same places.
 
-**1. Run the installer.** Open `AI-Buddy-Setup-2.1.1-win-x64.exe`: ① check the installation folder → ② choose 30fps or 60fps and the initial character → ③ tick the characters to install (more can be added later) → ④ click **Install / Add / Repair**. The installer shows the selected download size and the disk space needed, and verifies every file before installing it.
+**1. Run the installer.** Open `AI-Buddy-Setup-2.1.2-win-x64.exe`: ① check the installation folder → ② choose 30fps or 60fps and the initial character → ③ tick the characters to install (more can be added later) → ④ click **Install / Add / Repair**. The installer shows the selected download size and the disk space needed, and verifies every file before installing it.
 
 <img src="docs/images/en-step-1-installer.webp" width="420" alt="Installer: installation folder, animation edition and initial character, character resources and the Install / Add / Repair button">
 
@@ -265,24 +263,24 @@ See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for per-file notes. The Gal
 
 ## Install
 
-Requires Windows 10/11 x64. The installer bundles its runtime; Node.js, Python, .NET and image tools are not needed. The two frame-rate editions have the same features, characters, save format and gaze precision; only the motion videos differ. With every character installed they take about 1.6 GiB (30fps) or 2.0 GiB (60fps).
+Requires Windows 10/11 x64. The installer bundles its runtime; Node.js, Python, .NET and image tools are not needed. The two frame-rate editions have the same features, characters, save format and gaze precision; only the motion videos differ. With every character installed they take about 1.78 GiB (30fps) or 2.20 GiB (60fps).
 
 ### Online installer (recommended)
 
-1. Download `AI-Buddy-Setup-2.1.1-win-x64.exe` (about 50 MiB) from the [v2.1.1 release](https://github.com/lXiaoSel1/ai-buddy/releases/tag/v2.1.1).
+1. Download `AI-Buddy-Setup-2.1.2-win-x64.exe` (about 50 MiB) from the [v2.1.2 release](https://github.com/lXiaoSel1/ai-buddy/releases/tag/v2.1.2).
 2. Choose the installation folder (default `%LOCALAPPDATA%\Programs\AI Buddy`), 30fps or 60fps, the characters to install and the initial character. The first-run defaults are 30fps, every character and DeepSeek.
-3. Click **Install / Add / Repair**. The installer downloads from the pinned v2.1.1 release and checks SHA-256 for every package and file; every character takes about 1.53 GiB at 30fps or 1.95 GiB at 60fps. If a download is interrupted, run the same installer again with the same folder to resume.
+3. Click **Install / Add / Repair**. The installer downloads from the pinned v2.1.2 release and checks SHA-256 for every package and file; all 11 characters together take about 1.53 GiB at 30fps or 1.95 GiB at 60fps. If a download is interrupted, run the same installer again with the same folder to resume.
 4. Desktop and Start menu shortcuts are created by default. After installing, the installer starts AI Buddy once to check it; untick "Keep AI Buddy running after verification" and it closes AI Buddy after the check. The installer does not turn on online chat, automatic CG, startup registration or background updates, and it installs no plugins.
 
-**Offline install**: download `install-manifest-2.1.1.json` and the resource ZIPs you need from the [v2.1.1 release](https://github.com/lXiaoSel1/ai-buddy/releases/tag/v2.1.1) into one folder, then select it as the "Offline resource folder" in the installer. Every file is still verified.
+**Offline install**: download `install-manifest-2.1.2.json` and the resource ZIPs you need from the [v2.1.2 release](https://github.com/lXiaoSel1/ai-buddy/releases/tag/v2.1.2) into one folder, then select it as the "Offline resource folder" in the installer. Every file is still verified.
 
 **Portable package and local install**: the Downloads section of the release page also has a portable package (one for 30fps and one for 60fps, uploaded in parts). Combine and extract it as described there, then run `AI Buddy.exe` in the folder. From 2.0.13 the folder also contains **安装或更新 AI 酱.cmd** (install or update AI Buddy): open it to install this package to a folder you choose, or to upgrade an existing installation, without a network connection. Every file is checked first; if something is missing or damaged it stops and does not fall back to downloading. It copies program files only, never the personal data in that folder.
 
-**Upgrading from an earlier version**: run the 2.1.0 installer and choose the existing installation folder; the same applies if you have 2.0.13 or 2.0.18, with no rollback first. The first start after upgrading to 2.1.0 moves character cards, conversations and chat history into SQLite, showing "Organizing chat history…", and keeps a copy of the old `companion.json` first. An older installer also finds it through **Check for updates**. From 2.0.13 the installer downloads only the packages that changed during an upgrade: unchanged character, motion and runtime packages are reused from the files of the installed version after each one is verified, and the download size shown is what will really be downloaded. If the old installation has no package record, or its files do not match, that part is downloaded again. If an upgrade from 2.0.2 froze before downloading, retry with this installer: it stays responsive and can be cancelled while it verifies your old profile. Coming from 2.0.3 or earlier, the wallet moves to a new format the first time your data opens, and older versions can no longer write to that data, so back it up first. It waits for chat and CG to finish, closes AI Buddy normally, and keeps your personal data, chat connections, character settings and the previous program version. If you installed to a new folder, the first launch shows the welcome page: quit the old version normally from its tray menu, then choose **Import an old save** and point it at the old program folder or data folder. The import copies the data and checks every file; the old save stays as it was. Do not copy an old profile over the new folder by hand.
+**Upgrading from an earlier version**: run the 2.1.2 installer and choose the existing installation folder; the same applies if you have 2.0.13 or 2.0.18, with no rollback first. The first start after upgrading from a version before 2.1.0 moves character cards, conversations and chat history into SQLite, showing "Organizing chat history…", and keeps a copy of the old `companion.json` first. An older installer also finds it through **Check for updates**. From 2.0.13 the installer downloads only the packages that changed during an upgrade: unchanged character, motion and runtime packages are reused from the files of the installed version after each one is verified, and the download size shown is what will really be downloaded. If the old installation has no package record, or its files do not match, that part is downloaded again. If an upgrade from 2.0.2 froze before downloading, retry with this installer: it stays responsive and can be cancelled while it verifies your old profile. Coming from 2.0.3 or earlier, the wallet moves to a new format the first time your data opens, and older versions can no longer write to that data, so back it up first. It waits for chat and CG to finish, closes AI Buddy normally, and keeps your personal data, chat connections, character settings and the previous program version. If you installed to a new folder, the first launch shows the welcome page: quit the old version normally from its tray menu, then choose **Import an old save** and point it at the old program folder or data folder. The import copies the data and checks every file; the old save stays as it was. Do not copy an old profile over the new folder by hand.
 
 Notes:
 
-- Neither the installer nor the app is commercially code-signed, so Windows may report an unknown publisher. Check the files against `SHA256SUMS-2.1.1.txt` on the same page first if you like.
+- Neither the installer nor the app is commercially code-signed, so Windows may report an unknown publisher. Check the files against `SHA256SUMS-2.1.2.txt` on the same page first if you like.
 - On first launch it looks for common log folders under the current user. No AI tools installed? The companion features still work offline.
 - The automatic GitHub **Source code** archives are source-only and do not run.
 - This repository and official releases are public. Release packages exclude the developer's saves, connection secrets and local logs.
@@ -519,8 +517,8 @@ The Extensions center (sidebar **System → Extensions**) has Discover, Installe
 | Bilibili Companion 2.0.18 | Watch Bilibili videos with a character: review the full reading plan first, and after you confirm she reads the sampled frames and the platform subtitles and writes viewing notes. Viewing can be scheduled. New viewings use that character's own chat connection. Posting comments needs separate permission | [AI-Buddy-Bilibili](https://github.com/lXiaoSel1/AI-Buddy-Bilibili) |
 | QQ Connect 2.0.10 | Choose a character to take over your QQ account and answer only the friends and groups you allow; in groups she speaks only when @-mentioned or replied to, by default | [AI-Buddy-QQ](https://github.com/lXiaoSel1/AI-Buddy-QQ) |
 | Card Games 1.1.5 | Play Dou Dizhu and Texas Hold'em (2 to 10 players) with your characters. They use their own bound models, points use the app wallet, and every 3 games add 1 affection. Includes music and table sounds, and with voice on they call out their moves. Requires the app at 2.0.4 or later | [AI-Buddy-Card-Games](https://github.com/lXiaoSel1/AI-Buddy-Card-Games) |
-| Breeze Voice 1.0.3 | Local voice whose tone follows her mood, with preset voices for all 11 characters; needs an NVIDIA GPU with at least 9.5 GiB free memory at start. Can switch to MiniMax cloud voice. Requires the app at 2.0.14 or later | [AI-Buddy-Voice](https://github.com/lXiaoSel1/AI-Buddy-Voice) |
-| GPT-SoVITS Voice 1.0.3 | Local voice in a calm tone only, with preset voices for all 11 characters; needs an NVIDIA GPU with at least 4 GiB free memory at start. Can switch to MiniMax cloud voice. Requires the app at 2.0.14 or later | [AI-Buddy-Voice](https://github.com/lXiaoSel1/AI-Buddy-Voice) |
+| Breeze Voice 1.0.7 | Breeze 2 follows the character’s mood and includes 11 preset voices. Local synthesis uses NVIDIA CUDA. Requires AI Buddy 2.1.1 or later. | [AI-Buddy-Voice](https://github.com/lXiaoSel1/AI-Buddy-Voice/releases/tag/v1.0.7) |
+| GPT-SoVITS Voice 1.0.7 | V5 Turbo speaks in a calm tone and includes 11 preset voices. Local synthesis uses Vulkan. Requires AI Buddy 2.1.1 or later. | [AI-Buddy-Voice](https://github.com/lXiaoSel1/AI-Buddy-Voice/releases/tag/v1.0.7) |
 
 - Bilibili Companion, QQ Connect and Card Games share one runtime component (198.6 MB), prepared the first time you install any of them; later plugins reuse it. From 2.0.14 preparation shows how much has been downloaded, and when the runtime is missing and the page reports that it is not ready, the plugin page offers **Prepare runtime component** directly; follow the displayed instructions for other verification errors.
 - After importing an old profile, installed plugins keep working: the runtime component is reused and each plugin is installed into the new profile at its existing version (from 2.0.14).
@@ -540,13 +538,13 @@ The Extensions center (sidebar **System → Extensions**) has Discover, Installe
 
 ## Voice
 
-From 2.0.9, AI Buddy can talk. Voice comes from two plugins in Extensions; install either one:
+Local voice 1.0.7 requires AI Buddy 2.1.1 or later. For a fresh install, allow 26 GB for Breeze or 13 GB for GPT-SoVITS. Breeze can reuse verified components. GPT-SoVITS downloads a new engine when upgrading.
 
 | | Breeze Voice | GPT-SoVITS Voice |
 |---|---|---|
 | Tone | Follows her mood | Calm only |
-| GPU | NVIDIA, at least 9.5 GiB free memory at start | NVIDIA, at least 4 GiB free memory at start |
-| First download (including the shared speech recognition, decimal GB) | about 11.18 GB | about 6.92 GB |
+| GPU | NVIDIA CUDA with 7.25 GiB free when available GPU memory can be verified, 9.5 GiB otherwise | A GPU and driver with Vulkan support |
+| First download (including the shared speech recognition, decimal GB) | about 11.18 GB | about 3.87 GB |
 
 Both plugins share one speech recognizer (CPU only). Both can be installed, but only one local voice engine runs at a time: switching stops the current engine before starting the other. The GPU memory figures are start-up checks, not a promise that every computer can load the model. To keep your GPU free, use the built-in [cloud voice](#cloud-voice): MiniMax makes the voice, billed by characters, with your own API key and no voice plugin. Components are prepared when first needed: local mode prepares the chosen engine and the shared recognizer, cloud mode prepares only the shared parts and loads no local voice engine, and verified components are reused. Download sizes and component sources are in [AI-Buddy-Voice](https://github.com/lXiaoSel1/AI-Buddy-Voice).
 
@@ -668,10 +666,10 @@ Release packages contain no developer profile, keys, chats, personal CGs, logs, 
 - The **Work tasks** page and the "Work and collaboration" plugin in the Extensions center are still being polished; this release does not publish their source or packages. Existing local task records are kept on upgrade.
 - Card Games has been run in a real window with a synthetic model, including official installation and full games. Real-model playing strength, lines and waiting times have not had a full review.
 - The 2.0.7 Bilibili route fix was checked in a real window with the official plugin, a local CDN stub and real FFmpeg. It has not yet been retested on the network where the problem was reported.
-- Local voice needs an NVIDIA GPU (CUDA). Before 2.0.14 was released, Breeze Voice was installed from Extensions in an isolated environment, the voice model (10.1 GB) and speech recognition were really downloaded, and Breeze was started and synthesized sentences. A full trial on a fresh physical computer, real loading and synthesis with GPT-SoVITS, MiniMax billing, microphones and long listening sessions have not been accepted yet. The 15-second wait for audio at the card table still needs calibrating on real computers.
+- Both local engines synthesized speech and read group replies on an RTX 5080. Testing did not cover other GPUs, a fresh physical PC, microphone input, long listening sessions or MiniMax billing. The 15-second wait for speech at the card table still needs calibration on individual machines.
 - A report that the pet disappears after being clicked while a Bilibili video is full screen, needing an AI Buddy restart, has not been reproduced yet. Dragging, landing and docking the pet across stacked displays or displays with different scaling still need real multi-monitor checks.
 - The proxy, download mirrors and resumable downloads (from 2.0.13) were verified against a proxy and download servers set up on the development PC; for 2.0.14, real downloads were also cut and stalled on purpose to confirm that they resume by themselves. Real corporate proxies (certificate replacement, proxies that need a login) and the real PAC scripts of tools such as Clash have not been tested.
-- On 2.0.12, installing a voice plugin from Discover fails with an English dependency error: Discover in 2.0.12 always picks the newest release, 1.0.3, whose manifest requires at least 2.0.13. However, 2.0.13 has been withdrawn and cannot enable that plugin normally either. Upgrade to 2.0.14 first.
+- Discover in 2.0.12 tried to install voice 1.0.3, which required a newer app and caused a dependency error. Update AI Buddy to 2.1.1 or later before installing voice 1.0.7.
 - In the checks before 2.0.14 was released, Group Auto once stopped while waiting for a line to finish showing and did not continue; later runs were fine and the cause is not known yet. If it happens, click **Stop** and start Auto again.
 - On the first QQ connection, the extracted connection component is sometimes still in use by the system for a moment (possibly a security tool scanning the new files; not confirmed). 2.0.14 retries by itself; if it still fails, wait a few seconds and click **Scan again**, and nothing is downloaded again.
 - The 2.0.13 handling of an expired Bilibili login, QQ reconnection and expired cloud voices was verified with simulated platform responses, not with real accounts or paid services.
@@ -698,7 +696,9 @@ Do not commit `local/`, generated `builds/`, keys, personal CGs or logs. Release
 
 Main changes in earlier versions, newest first. Full notes for each version are in `RELEASE-<version>.en.md` (or `.md`) under [docs](docs). The 30fps and 60fps editions have the same features.
 
-- **2.1.0**: see "Current release" at the top. Identical to 2.0.18: 2.0.18 was published with the wrong version number and was re-released as 2.1.0.
+- [**2.1.2**](docs/RELEASE-2.1.2.en.md) adds local Antigravity for private and manual group chats alongside local voice 1.0.7.
+- [**2.1.1**](docs/RELEASE-2.1.1.en.md) adds Antigravity usage tracking and improves runtime downloads and Bilibili Companion.
+- [**2.1.0**](docs/RELEASE-2.1.0.en.md) introduces the Galgame stage, SQLite chat storage and built-in cloud voice. It corrects the version number of 2.0.18 with the same content.
 - **2.0.17**: voice, QQ Connect and save-protection fixes: GPT-SoVITS starts on Windows again; start-up and import check the companion snapshots first and fall back to an earlier snapshot that still verifies when the newest one is damaged; Galgame and Extensions still start when the social account database cannot be read. See the [2.0.17 release notes](docs/RELEASE-2.0.17.en.md).
 - **2.0.16**: stopping read-aloud only skips the voice for the current reply; MiniMax cloning needs at least 10 seconds of reference recording, and shorter clips are stopped before the estimate; QQ re-scan cleans up the previous connection attempt first. See the [2.0.16 release notes](docs/RELEASE-2.0.16.en.md).
 - **2.0.15**: fixes Galgame staying on "Listening" after **End Live**. See the [2.0.15 release notes](docs/RELEASE-2.0.15.en.md).
