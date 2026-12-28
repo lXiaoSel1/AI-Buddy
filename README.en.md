@@ -17,21 +17,22 @@
 **AI Buddy app** (this repository) · [Bilibili Companion plugin](https://github.com/lXiaoSel1/AI-Buddy-Bilibili) · [QQ Connect plugin](https://github.com/lXiaoSel1/AI-Buddy-QQ) · [Card Games plugin](https://github.com/lXiaoSel1/AI-Buddy-Card-Games) · [Voice plugins](https://github.com/lXiaoSel1/AI-Buddy-Voice)
 
 <!-- ai-buddy-source-version: 2.1.3 -->
-**Current release [v2.1.2](https://github.com/lXiaoSel1/ai-buddy/releases/tag/v2.1.2)** · [Local connection and voice setup](docs/RELEASE-2.1.2.en.md)
+**Current release [v2.1.3](https://github.com/lXiaoSel1/ai-buddy/releases/tag/v2.1.3)** · [Antigravity model and reasoning settings](docs/RELEASE-2.1.3.en.md)
 
-- **Chat with characters using your Google subscription.** Select Local Antigravity under AI connections → Local AI. This release supports the official Antigravity CLI 1.6.4 on Windows x64 with a personal Google AI Ultra plan and Gemini Helium. Turn off **Use AI Credits** in the official client. If verification fails, the app stops without switching to an API.
+- **Choose a model in Local Antigravity.** Open **AI connections → Local AI → Local Antigravity**. Choose a model by name, check its ID and select a supported reasoning effort. Switching models checks quota again and restores the model default. Existing Codex connections stay unchanged.
+- **Use your Google subscription for character chats.** You need Windows x64, the official Antigravity CLI 1.6.4 and a personal Google AI Ultra plan. Turn off **Use AI Credits** in `/config`. This CLI has no separate speed setting. If verification fails, AI Buddy stops without switching to an API.
 - **You start each group turn.** Keep one Google subscription character unmuted. That character responds first when you send a message or advance once while idle. Choose Continue for the other characters. Auto and retries cannot trigger another Google request.
 - **[Local voice 1.0.7](https://github.com/lXiaoSel1/AI-Buddy-Voice/releases/tag/v1.0.7)** reads private and group replies aloud. Breeze 2 improves GPU memory use and warm starts. GPT-SoVITS V5 Turbo uses Vulkan and FP16 and reduces dropped syllables at the start of short Chinese lines.
 
-On 2.1.1, check for an app update in **General Settings → Local Installation**. To add voice, open **Extensions → Discover**. For existing voice plugins use **Updates and maintenance**. Update both engines if you have both. Models download on demand and shared components install automatically.
+Check for app updates in **General settings → Local installation**. Install local voice separately in **Extensions → Discover**. If you already have local voice 1.0.7, you can keep it installed.
 
 [Release history](#release-history) · [Voice installation and GPU requirements](https://github.com/lXiaoSel1/AI-Buddy-Voice/blob/v1.0.7/README.md)
 
 ## Online installer (recommended)
 
-**AI Buddy 2.1.2** supports local voice 1.0.7. Install the voice engines and models separately in Extensions.
+**AI Buddy 2.1.3** supports local voice 1.0.7. Install the voice engines and models separately in Extensions.
 
-[Download the Windows x64 installer 2.1.2](https://github.com/lXiaoSel1/AI-Buddy/releases/download/v2.1.2/AI-Buddy-Setup-2.1.2-win-x64.exe) → choose 30fps / 60fps and characters → it downloads, verifies and installs. The same installer adds characters, repairs files and upgrades.
+[Download the Windows x64 installer 2.1.3](https://github.com/lXiaoSel1/AI-Buddy/releases/download/v2.1.3/AI-Buddy-Setup-2.1.3-win-x64.exe) → choose 30fps / 60fps and characters → it downloads, verifies and installs. The same installer adds characters, repairs files and upgrades.
 
 The installer is about 50 MiB. All 11 characters together take about **1.53 GiB** to download at 30fps or **1.95 GiB** at 60fps; fewer characters download less. For what to do after the first launch, see the [Quick start](#quick-start) below.
 
@@ -62,7 +63,7 @@ AI Buddy (AI 酱) is a Windows desktop app. It only reads your local AI-tool log
 
 Five steps get you from the installer to your first chat. The orange numbers in the pictures mark where to click. The [illustrated quick start](docs/QUICKSTART.en.md) covers each step in more detail, including importing an old save, choosing a model and connecting plugin accounts. Steps 2–5 show the Chinese interface; switch the language under **Settings** in the sidebar, and the buttons sit in the same places.
 
-**1. Run the installer.** Open `AI-Buddy-Setup-2.1.2-win-x64.exe`: ① check the installation folder → ② choose 30fps or 60fps and the initial character → ③ tick the characters to install (more can be added later) → ④ click **Install / Add / Repair**. The installer shows the selected download size and the disk space needed, and verifies every file before installing it.
+**1. Run the installer.** Open `AI-Buddy-Setup-2.1.3-win-x64.exe`: ① check the installation folder → ② choose 30fps or 60fps and the initial character → ③ tick the characters to install (more can be added later) → ④ click **Install / Add / Repair**. The installer shows the selected download size and the disk space needed, and verifies every file before installing it.
 
 <img src="docs/images/en-step-1-installer.webp" width="420" alt="Installer: installation folder, animation edition and initial character, character resources and the Install / Add / Repair button">
 
@@ -267,20 +268,20 @@ Requires Windows 10/11 x64. The installer bundles its runtime; Node.js, Python, 
 
 ### Online installer (recommended)
 
-1. Download `AI-Buddy-Setup-2.1.2-win-x64.exe` (about 50 MiB) from the [v2.1.2 release](https://github.com/lXiaoSel1/ai-buddy/releases/tag/v2.1.2).
+1. Download `AI-Buddy-Setup-2.1.3-win-x64.exe` (about 50 MiB) from the [v2.1.3 release](https://github.com/lXiaoSel1/ai-buddy/releases/tag/v2.1.3).
 2. Choose the installation folder (default `%LOCALAPPDATA%\Programs\AI Buddy`), 30fps or 60fps, the characters to install and the initial character. The first-run defaults are 30fps, every character and DeepSeek.
-3. Click **Install / Add / Repair**. The installer downloads from the pinned v2.1.2 release and checks SHA-256 for every package and file; all 11 characters together take about 1.53 GiB at 30fps or 1.95 GiB at 60fps. If a download is interrupted, run the same installer again with the same folder to resume.
+3. Click **Install / Add / Repair**. The installer downloads from the pinned v2.1.3 release and checks SHA-256 for every package and file; all 11 characters together take about 1.53 GiB at 30fps or 1.95 GiB at 60fps. If a download is interrupted, run the same installer again with the same folder to resume.
 4. Desktop and Start menu shortcuts are created by default. After installing, the installer starts AI Buddy once to check it; untick "Keep AI Buddy running after verification" and it closes AI Buddy after the check. The installer does not turn on online chat, automatic CG, startup registration or background updates, and it installs no plugins.
 
-**Offline install**: download `install-manifest-2.1.2.json` and the resource ZIPs you need from the [v2.1.2 release](https://github.com/lXiaoSel1/ai-buddy/releases/tag/v2.1.2) into one folder, then select it as the "Offline resource folder" in the installer. Every file is still verified.
+**Offline install**: download `install-manifest-2.1.3.json` and the resource ZIPs you need from the [v2.1.3 release](https://github.com/lXiaoSel1/ai-buddy/releases/tag/v2.1.3) into one folder, then select it as the "Offline resource folder" in the installer. Every file is still verified.
 
 **Portable package and local install**: the Downloads section of the release page also has a portable package (one for 30fps and one for 60fps, uploaded in parts). Combine and extract it as described there, then run `AI Buddy.exe` in the folder. From 2.0.13 the folder also contains **安装或更新 AI 酱.cmd** (install or update AI Buddy): open it to install this package to a folder you choose, or to upgrade an existing installation, without a network connection. Every file is checked first; if something is missing or damaged it stops and does not fall back to downloading. It copies program files only, never the personal data in that folder.
 
-**Upgrading from an earlier version**: run the 2.1.2 installer and choose the existing installation folder; the same applies if you have 2.0.13 or 2.0.18, with no rollback first. The first start after upgrading from a version before 2.1.0 moves character cards, conversations and chat history into SQLite, showing "Organizing chat history…", and keeps a copy of the old `companion.json` first. An older installer also finds it through **Check for updates**. From 2.0.13 the installer downloads only the packages that changed during an upgrade: unchanged character, motion and runtime packages are reused from the files of the installed version after each one is verified, and the download size shown is what will really be downloaded. If the old installation has no package record, or its files do not match, that part is downloaded again. If an upgrade from 2.0.2 froze before downloading, retry with this installer: it stays responsive and can be cancelled while it verifies your old profile. Coming from 2.0.3 or earlier, the wallet moves to a new format the first time your data opens, and older versions can no longer write to that data, so back it up first. It waits for chat and CG to finish, closes AI Buddy normally, and keeps your personal data, chat connections, character settings and the previous program version. If you installed to a new folder, the first launch shows the welcome page: quit the old version normally from its tray menu, then choose **Import an old save** and point it at the old program folder or data folder. The import copies the data and checks every file; the old save stays as it was. Do not copy an old profile over the new folder by hand.
+**Upgrading from an earlier version**: run the 2.1.3 installer and choose the existing installation folder; the same applies if you have 2.0.13 or 2.0.18, with no rollback first. The first start after upgrading from a version before 2.1.0 moves character cards, conversations and chat history into SQLite, showing "Organizing chat history…", and keeps a copy of the old `companion.json` first. An older installer also finds it through **Check for updates**. From 2.0.13 the installer downloads only the packages that changed during an upgrade: unchanged character, motion and runtime packages are reused from the files of the installed version after each one is verified, and the download size shown is what will really be downloaded. If the old installation has no package record, or its files do not match, that part is downloaded again. If an upgrade from 2.0.2 froze before downloading, retry with this installer: it stays responsive and can be cancelled while it verifies your old profile. Coming from 2.0.3 or earlier, the wallet moves to a new format the first time your data opens, and older versions can no longer write to that data, so back it up first. It waits for chat and CG to finish, closes AI Buddy normally, and keeps your personal data, chat connections, character settings and the previous program version. If you installed to a new folder, the first launch shows the welcome page: quit the old version normally from its tray menu, then choose **Import an old save** and point it at the old program folder or data folder. The import copies the data and checks every file; the old save stays as it was. Do not copy an old profile over the new folder by hand.
 
 Notes:
 
-- Neither the installer nor the app is commercially code-signed, so Windows may report an unknown publisher. Check the files against `SHA256SUMS-2.1.2.txt` on the same page first if you like.
+- Neither the installer nor the app is commercially code-signed, so Windows may report an unknown publisher. Check the files against `SHA256SUMS-2.1.3.txt` on the same page first if you like.
 - On first launch it looks for common log folders under the current user. No AI tools installed? The companion features still work offline.
 - The automatic GitHub **Source code** archives are source-only and do not run.
 - This repository and official releases are public. Release packages exclude the developer's saves, connection secrets and local logs.
@@ -696,6 +697,7 @@ Do not commit `local/`, generated `builds/`, keys, personal CGs or logs. Release
 
 Main changes in earlier versions, newest first. Full notes for each version are in `RELEASE-<version>.en.md` (or `.md`) under [docs](docs). The 30fps and 60fps editions have the same features.
 
+- [**2.1.3**](docs/RELEASE-2.1.3.en.md) lets you choose a model and reasoning effort in Local Antigravity.
 - [**2.1.2**](docs/RELEASE-2.1.2.en.md) adds local Antigravity for private and manual group chats alongside local voice 1.0.7.
 - [**2.1.1**](docs/RELEASE-2.1.1.en.md) adds Antigravity usage tracking and improves runtime downloads and Bilibili Companion.
 - [**2.1.0**](docs/RELEASE-2.1.0.en.md) introduces the Galgame stage, SQLite chat storage and built-in cloud voice. It corrects the version number of 2.0.18 with the same content.
