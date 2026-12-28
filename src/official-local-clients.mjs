@@ -15,7 +15,14 @@ const execute=promisify(execFile);
 const clients={
   antigravity:{file:'agy.exe',version:'1.6.4',sha:'a96005a611213c9136a0d54c3b842076c2ee93ee7fd40455e24bd84da1203018'}
 };
-const tested=new Map([['gemini-helium','Gemini Helium']]);
+// Only the original Helium identity was verified without an ACP display name.
+const agyLegacyHeliumId='gemini-helium';
+const thoughtLevels=new Set(['none','low','medium','high','xhigh','max']);
+function quotaGroup(id,name){
+  if(/^gemini-/.test(id)&&/^(Gemini |Orchestrator \()/.test(name))return ['Gemini Models','gemini'];
+  if(/^claude-/.test(id)&&/^Claude /.test(name))return ['Claude and GPT models','3p'];
+  return null;
+}
 export function googleAccount(text){
   const match=/^Signed in as ([^@\s]+@[^@\s]+) \(Google OAuth\)\.?$/.exec(text.trim());
   return match?digest(['Google OAuth',match[1].toLowerCase()]):null;
@@ -23,25 +30,59 @@ export function googleAccount(text){
 export function googlePlan(result){
   const tier=result?._meta?.antigravity?.tier,list=result?.configOptions;
   if(tier?.id!=='g1-ultra-tier'||tier.name!=='Google AI Ultra'||!Array.isArray(list))return null;
+  if(list.some(o=>!o||typeof o.id!=='string'))return null;
   const byId=new Map(list.map(o=>[o.id,o]));
   if(byId.size!==list.length||byId.get('mode')?.currentValue!=='default'||
      list.some(o=>!['model','mode','thought_level','useG1Credits'].includes(o.id)||
        o.id==='useG1Credits'&&o.currentValue!==false))return null;
-  const options=byId.get('model')?.options;
+  const {options,currentValue}=byId.get('model')??{};
   if(!Array.isArray(options))return null;
-  const ids=options.flatMap(o=>o.options??[o]).map(o=>o.value);
-  const models=[...tested.keys()].filter(id=>ids.includes(id)).map(id=>({id}));
-  return models.length?{models,tier:tier.name}:null;
+  const thought=byId.get('thought_level');
+  if(thought&&!Array.isArray(thought.options))return null;
+  const levels=thought?.options.map(o=>o?.value)??[];
+  if(thought&&(!levels.includes(thought.currentValue)||levels.some(v=>!thoughtLevels.has(v))||
+     new Set(levels).size!==levels.length))return null;
+  const models=[],seen=new Set(),names=new Set();
+  for(const item of options.flatMap(o=>Array.isArray(o?.options)?o.options:[o])){
+    const id=item?.value,name=item?.name;
+    if(typeof id!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._:+-]{0,159}$/.test(id)||seen.has(id))return null;
+    seen.add(id);
+    if(id===agyLegacyHeliumId&&name==null){
+      if(names.has('Gemini Helium'))return null;
+      names.add('Gemini Helium');
+      models.push({id});continue;
+    }
+    if(typeof name!=='string'||name.length>128||/[\x00-\x1f,]/.test(name)||!quotaGroup(id,name))continue;
+    if(names.has(name)||name!==name.trim())return null;
+    names.add(name);
+    const row={id,name};
+    if(id===currentValue){
+      row.reasoningEfforts=levels;
+      row.defaultReasoningEffort=thought?.currentValue??null;
+    }
+    models.push(row);
+  }
+  if(!models.length)return null;
+  return {models,defaultModel:models.find(m=>m.id===currentValue)?.id??null,tier:tier.name};
 }
 export function quotaForGoogle(usage,model){
-  if(usage?.status!=='SUCCESS'||usage.num_turns!==0||usage.command?.name!=='usage'||!tested.has(model))return null;
-  const groups=usage.command.data?.groups?.filter(g=>g.name==='Gemini Models');
+  if(usage?.status!=='SUCCESS'||usage.num_turns!==0||usage.command?.name!=='usage')return null;
+  const id=typeof model==='string'?model:model?.id;
+  const name=model?.name??(id===agyLegacyHeliumId?'Gemini Helium':null);
+  const groupInfo=quotaGroup(id,name),all=usage.command.data?.groups;
+  if(!groupInfo||!Array.isArray(all))return null;
+  const [groupName,prefix]=groupInfo;
+  const groups=all.filter(g=>g?.name===groupName);
   if(groups?.length!==1)return null;
   const [group]=groups;
-  const names=group.description?.replace(/^Models within this group: /,'').split(/,\s*/);
-  if(!names?.includes(tested.get(model))||group.buckets?.length!==2)return null;
-  const limits=['weekly','5h'].map(window=>group.buckets.find(b=>b.window===window&&b.id==='gemini-'+window));
+  if(typeof group.description!=='string'||!group.description.startsWith('Models within this group: '))return null;
+  const names=group.description.slice('Models within this group: '.length).split(/,\s*/);
+  if(!names.includes(name)||!Array.isArray(group.buckets)||group.buckets.length!==2)return null;
+  const limits=['weekly','5h'].map(window=>group.buckets.find(b=>b?.window===window&&b.id===prefix+'-'+window));
   if(limits.some(b=>!b||!Number.isFinite(b.remaining_fraction)||b.remaining_fraction<0||b.remaining_fraction>1||
+      // agy omits the reset on untouched full buckets. Never infer time for
+      // a partially used or exhausted window, or accept an expired timestamp.
+      !(!Object.hasOwn(b,'reset_time')&&b.remaining_fraction===1)&&
       !(Date.parse(b.reset_time)>Date.now())))return null;
   const exhausted=limits.filter(b=>!b.remaining_fraction);
   return {available:!exhausted.length,resetAt:exhausted.length?Math.max(...exhausted.map(b=>Date.parse(b.reset_time))):null};
@@ -97,15 +138,24 @@ async function status({kind,file,model}){
     if(!await verifyFile(file,kind))return null;
     const runtime=await runIsolated({profile:{kind,model},file,options:{signal:AbortSignal.timeout(14000)}},acp);
     let plan;
-    try{plan=googlePlan(await acp.inspectSession(runtime.session));}
+    try{
+      const session=await acp.inspectSession(runtime.session);
+      plan=googlePlan(session);
+      if(plan&&model!==plan.defaultModel&&plan.models.some(row=>row.id===model)){
+        const selected=googlePlan(await acp.selectModel(runtime.session,session,model));
+        if(!selected||selected.defaultModel!==model)return null;
+        plan={...selected,defaultModel:plan.defaultModel};
+      }
+    }
     finally{await runtime.dispose();}
     if(!plan)return {...base,loggedIn:true};
     const usage=JSON.parse((await command(['usage','--json'])).stdout);
-    const actual=plan.models.some(m=>m.id===model)?model:plan.models[0].id;
+    const actual=plan.models.find(m=>m.id===model)??plan.models.find(m=>m.id===plan.defaultModel);
     const quota=quotaForGoogle(usage,actual);
-    if(!quota||!checkClientSettings(await preferences())||accountRef!==await who()||!await verifyFile(file,kind))return null;
+    if(!checkClientSettings(await preferences())||accountRef!==await who()||!await verifyFile(file,kind))return null;
+    if(!quota)return {...base,...plan,loggedIn:true,extraCredits:false};
     return {...base,...plan,accountRef,loggedIn:true,extraCredits:false,quotaAvailable:quota.available,
-      quotaResetAt:quota.resetAt,quotaModel:actual,route:'personal-subscription',serviceAvailable:true,
+      quotaResetAt:quota.resetAt,quotaModel:actual.id,route:'personal-subscription',serviceAvailable:true,
       toolIsolation:true,integrationApproved:true,sessionResume:false,usageReporting:false,groupInteraction:true};
   }finally{if(dirname(resolve(cwd))===root)await rm(cwd,{recursive:true,force:true,maxRetries:3});}
 }

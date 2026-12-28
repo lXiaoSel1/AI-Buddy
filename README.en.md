@@ -16,7 +16,7 @@
 
 **AI Buddy app** (this repository) · [Bilibili Companion plugin](https://github.com/lXiaoSel1/AI-Buddy-Bilibili) · [QQ Connect plugin](https://github.com/lXiaoSel1/AI-Buddy-QQ) · [Card Games plugin](https://github.com/lXiaoSel1/AI-Buddy-Card-Games) · [Voice plugins](https://github.com/lXiaoSel1/AI-Buddy-Voice)
 
-<!-- ai-buddy-source-version: 2.1.2 -->
+<!-- ai-buddy-source-version: 2.1.3 -->
 **Current release [v2.1.2](https://github.com/lXiaoSel1/ai-buddy/releases/tag/v2.1.2)** · [Local connection and voice setup](docs/RELEASE-2.1.2.en.md)
 
 - **Chat with characters using your Google subscription.** Select Local Antigravity under AI connections → Local AI. This release supports the official Antigravity CLI 1.6.4 on Windows x64 with a personal Google AI Ultra plan and Gemini Helium. Turn off **Use AI Credits** in the official client. If verification fails, the app stops without switching to an API.

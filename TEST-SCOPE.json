@@ -2,6 +2,10 @@
   "schemaVersion": 1,
   "kind": "ai-buddy-public-host-tests",
   "retainedTestFiles": [
+    "test/google-catalog.test.mjs",
+    "test/google-editor.test.mjs",
+    "test/google-options-acp.test.mjs",
+    "test/google-profile.test.mjs",
     "test/google-group-service.test.mjs",
     "test/google-group-turn.test.mjs",
     "test/official-local-clients.test.mjs",

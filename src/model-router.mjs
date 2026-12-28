@@ -1,5 +1,5 @@
 import {LocalAIProvider} from './local-ai-provider.mjs';
-import {LOCAL_PRESETS,isSubscription,subscriptionDraft} from './local-ai-capabilities.mjs';
+import {LOCAL_PRESETS,isSubscription,subscriptionDraft,localFailure} from './local-ai-capabilities.mjs';
 import {connectionIdentity} from './service-identity.mjs';
 import {defaultContextCapacity} from './context-capacity.mjs';
 import {randomUUID} from 'node:crypto';
@@ -140,6 +140,14 @@ export class ModelRouter{
     const activityId='chat:'+randomUUID(),activity={id:activityId,kind:options.purpose==='cg-theme'?'cg-theme':'chat',purpose:options.purpose??'galgame',activityOriginId:options.activityOriginId};this.onActivity({...activity,active:true});
     try{
       if(isSubscription(profile)){
+        if(profile.kind==='antigravity'){
+          // An earlier role capture cannot select a different level even when
+          // both levels are offered by the same checked subscription model.
+          const saved=this.state.profiles.find(row=>row.id===profile.id);
+          if(saved?.kind!==profile.kind||saved.model!==profile.model||saved.executable!==profile.executable||
+            (saved.reasoningEffort??null)!==(profile.reasoningEffort??null))
+            throw localFailure('LOCAL_AI_CHANGED','连接状态已变化，请重新核实');
+        }
         yield* this.localAI.stream(profile,{...options,background:!!options.background||!!this.requestContext?.getStore()?.background||this.context.getStore()?.background===true,signal:request.controller.signal,onStreamActivity:request.reset});
         request.controller.signal.throwIfAborted();
         return;
