@@ -16,7 +16,7 @@
 
 **AI 酱本体**（本仓库） · [B站陪伴插件](https://github.com/lXiaoSel1/AI-Buddy-Bilibili) · [QQ连接插件](https://github.com/lXiaoSel1/AI-Buddy-QQ) · [一起玩牌插件](https://github.com/lXiaoSel1/AI-Buddy-Card-Games) · [语音插件](https://github.com/lXiaoSel1/AI-Buddy-Voice)
 
-<!-- ai-buddy-source-version: 2.1.2 -->
+<!-- ai-buddy-source-version: 2.1.3 -->
 **当前版本 [v2.1.2](https://github.com/lXiaoSel1/ai-buddy/releases/tag/v2.1.2)** · [本机连接与语音设置](docs/RELEASE-2.1.2.md)
 
 - **用自己的 Google 订阅和角色聊天。** 在「AI 连接 → 本机 AI」里选择本机 Antigravity。目前支持 Windows x64、官方 CLI 1.6.4、个人 Google AI Ultra 和 Gemini Helium。请关闭官方客户端的 **Use AI Credits**。核验失败时会停止，不会切到 API。

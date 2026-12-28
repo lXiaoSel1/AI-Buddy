@@ -20,22 +20,29 @@ export function cancel(session){
   if(session.activeId)session.send({jsonrpc:'2.0',method:'session/cancel',params:{sessionId:session.activeId}});
 }
 
-function readConfig(list,session){
+function readConfig(list,modelId){
   if(!Array.isArray(list))throw modelError();
-  const models=list.filter(o=>o?.id==='model'||o?.category==='model'||session?.modelOption&&o?.id===session.modelOption);
+  const models=list.filter(o=>o?.id==='model'||o?.category==='model'||modelId&&o?.id===modelId);
   const model=models[0];
   if(models.length!==1||typeof model.id!=='string'||!model.id||typeof model.currentValue!=='string'||!model.currentValue||
-    session&&(model.id!==session.modelOption||model.currentValue!==session.actualModel))throw modelError();
+    modelId&&model.id!==modelId)throw modelError();
   const extras=list.filter(o=>o!==model);
-  const signature=JSON.stringify(extras.map(o=>{
+  if(new Set(extras.map(o=>o?.id)).size!==extras.length)throw protocolError();
+  const values=extras.map(o=>{
     if(!o||typeof o.id!=='string'||!o.id||!['string','number','boolean'].includes(typeof o.currentValue))throw protocolError();
     if(o.id==='useG1Credits'&&o.currentValue!==false)throw creditsError(o.currentValue);
     return [o.id,o.currentValue];
-  }).sort(([a],[b])=>a.localeCompare(b)));
-  if(session&&signature!==session.signature)throw protocolError();
-  return {model,signature};
+  });
+  const thought=extras.find(o=>o.id==='thought_level');
+  if(thought&&!agyOptionAvailable(thought,thought.currentValue))throw modelError();
+  const signature=JSON.stringify(values.filter(([id])=>id!=='thought_level').sort(([a],[b])=>a.localeCompare(b)));
+  return {model,thought,signature};
 }
-async function* rpc(session,method,params){
+function checkPinned(config,expected){
+  if(config.model.currentValue!==expected.model.currentValue)throw modelError();
+  if(config.signature!==expected.signature||config.thought?.currentValue!==expected.thought?.currentValue)throw protocolError();
+}
+async function* rpc(session,method,params,onConfig){
   const id=++session.sequence;
   session.send({jsonrpc:'2.0',id,method,params});
   // A single stream spans the complete handshake and turn. Never close it between RPCs.
@@ -66,7 +73,10 @@ async function* rpc(session,method,params){
     // Loading history precedes the authoritative session configuration. Once
     // pinned, a mode or parameter change needs a new verification first.
     if(session.activeId&&update.sessionUpdate==='current_mode_update')throw toolError();
-    if(update.sessionUpdate==='config_option_update'&&session.actualModel)readConfig(update.configOptions,session);
+    if(update.sessionUpdate==='config_option_update'){
+      if(onConfig)onConfig(update.configOptions);
+      else if(session.pinned)checkPinned(readConfig(update.configOptions,session.pinned.model.id),session.pinned);
+    }
     if(method!=='session/prompt')continue;
     if(update.sessionUpdate==='agent_message_chunk'&&update.content?.annotations?.audience?.length&&
       !update.content.annotations.audience.includes('user'))continue;
@@ -80,7 +90,7 @@ async function* rpc(session,method,params){
 async function* openSession(session){
   const {cwd,resume,sessionId}=session;
   session.sequence=0;
-  const init=yield* rpc(session,'initialize',{protocolVersion:1,clientInfo:{name:'ai-buddy',version:'2.1.2'},clientCapabilities:{}});
+  const init=yield* rpc(session,'initialize',{protocolVersion:1,clientInfo:{name:'ai-buddy',version:'2.1.3'},clientCapabilities:{}});
   if(init.protocolVersion!==1)throw protocolError();
   if(session.file?.officialPin&&init.agentInfo?.version!==session.file.version)throw protocolError();
   const flags=init.agentCapabilities;
@@ -98,19 +108,55 @@ export async function inspectSession(session){
   if(!first.done)throw protocolError();
   return first.value;
 }
+function agyOptionAvailable(option,value){
+  return typeof value==='string'&&value.trim()!==''&&(!option?.type||option.type==='select')&&
+    Array.isArray(option?.options)&&option.options.some(row=>row?.value===value||
+      Array.isArray(row?.options)&&row.options.some(choice=>choice?.value===value));
+}
+async function changeOption(session,before,option,value){
+  if(!agyOptionAvailable(option,value))throw modelError();
+  const changingModel=option===before.model;
+  let announced;
+  function validate(list,notification){
+    const next=readConfig(list,before.model.id);
+    if(next.signature!==before.signature)throw protocolError();
+    // agy may deliver the previous setter's echo during the following RPC.
+    // Accept only the exact prior values until the new state is announced.
+    if(notification&&!announced&&next.model.currentValue===before.model.currentValue&&
+      next.thought?.currentValue===before.thought?.currentValue)return;
+    if(next.model.currentValue!==(changingModel?value:before.model.currentValue))throw modelError();
+    if(!changingModel&&(next.thought?.currentValue!==value||!agyOptionAvailable(next.thought,value)))throw modelError();
+    if(announced)checkPinned(next,announced);
+    announced=next;
+  }
+  const params={sessionId:session.activeId,configId:option.id,value};
+  const reply=await rpc(session,'session/set_config_option',params,list=>validate(list,true)).next();
+  if(!reply.done)throw protocolError();
+  validate(reply.value.configOptions,false);
+  session.pinned=announced;
+  return reply.value.configOptions;
+}
+export async function selectModel(session,result,model){
+  if(!session.activeId||result.sessionId!=null&&result.sessionId!==session.activeId)throw protocolError();
+  const before=readConfig(result.configOptions,session.pinned?.model.id);
+  if(session.pinned)checkPinned(before,session.pinned);
+  if(before.model.currentValue===model){
+    session.pinned=before;
+    return result;
+  }
+  const configOptions=await changeOption(session,before,before.model,model);
+  return {...result,configOptions};
+}
 export async function* exchange(session){
   const {profile,prompt,submit}=session;
   const result=yield* openSession(session),sid=session.activeId;
   if(session.file?.officialPin&&!session.verifyPlan?.(result,profile.model))throw protocolError();
-  const {model,signature}=readConfig(result.configOptions);
-  session.signature=signature;
-  session.actualModel=profile.model;
-  session.modelOption=model.id;
-  if(model.currentValue!==session.actualModel){
-    const available=model.options?.some(o=>o.value===profile.model||o.options?.some(m=>m.value===profile.model));
-    if(!available)throw modelError();
-    const changed=yield* rpc(session,'session/set_config_option',{sessionId:sid,configId:model.id,value:profile.model});
-    readConfig(changed.configOptions,session);
+  await selectModel(session,result,profile.model);
+  if(profile.reasoningEffort!=null){
+    const {thought}=session.pinned;
+    if(!agyOptionAvailable(thought,profile.reasoningEffort))throw modelError();
+    if(thought.currentValue!==profile.reasoningEffort)
+      await changeOption(session,session.pinned,thought,profile.reasoningEffort);
   }
   await submit(sid);
   const turn=yield* rpc(session,'session/prompt',{sessionId:sid,prompt:[{type:'text',text:prompt}]});
