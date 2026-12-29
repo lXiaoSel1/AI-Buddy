@@ -30,7 +30,8 @@ export class ModelRouter{
     Object.assign(this,{codex,dataRoot,crypto,onChange,onActivity,audit,timeoutMs,gameIdleTimeoutMs,presets,protocols,outputLimit,searchPolicy,onNativeSearch});this.store=createSnapshotStorage(join(dataRoot,storeName));this.#imageProbes=new ModelImageProbe({dataRoot});this.enabled=false;this.activeTurns=0;this.turns=new Set();this.controllers=new Set();this.context=new AsyncLocalStorage();this.tail=Promise.resolve();this.transport=new ApiTransport({fetchImpl,onUsage,audit});
     this.ready=readJson(this.store,null).then(async value=>{await this.#imageProbes.ready;this.state=value??{version:1,activeId:legacy?'codex':null,profiles:legacy?[{id:'codex',kind:'codex',name:'本机 Codex 登录',protocol:'codex',baseUrl:'',model:codex.defaultModel,models:[]}]:[]};if(!value)await this.store.writeText(JSON.stringify(this.state));return this;});
   }
-  selected(){return this.context.getStore()?.profile??this.state?.profiles.find(profile=>profile.id===this.state.activeId)??null;}
+  #defaultProfile(){return this.state?.profiles.find(profile=>profile.id===this.state.activeId)??null;}
+  selected(){return this.context.getStore()?.profile??this.#defaultProfile();}
   currentTurnSignal(){return this.context.getStore()?.signal??null;}
   currentSelection(){const profile=this.selected();return profile&&profile.model?{provider:profile.id,model:profile.model}:null;}
   get defaultModel(){return this.selected()?.model??'';}
@@ -38,7 +39,7 @@ export class ModelRouter{
   get currentKind(){return this.selected()?.kind??null;}
   status(){return {enabled:this.enabled,model:this.defaultModel,provider:this.currentKind,name:this.currentName,busy:this.localAI.busy()||[...this.turns].some(turn=>turn.priority===0)};}
   publicProfile(profile){return {...(isSubscription(profile)?{executable:profile.executable,local:this.localAI.status(profile)}:{}),id:profile.id,kind:profile.kind,name:profile.name,protocol:profile.protocol,baseUrl:profile.baseUrl,model:profile.model,models:profile.models??[],...(this.protocols===API_PROTOCOLS?{reasoningEffort:profileEffort(profile),contextTokens:profile.contextTokens??null,imageCapability:this.imageCapability(profile)}:{}),...(profile.region?{region:profile.region}:{}),...(supportsKimiCacheTtl(profile)?{kimiCacheTtl:profile.kimiCacheTtl==='1h'?'1h':'5m'}:{}),keyConfigured:!!profile.keyCiphertext};}
-  view(){return {...this.status(),codexModel:this.codex.defaultModel,activeId:this.state.activeId,presets:this.presets,profiles:this.state.profiles.map(profile=>this.publicProfile(profile))};}
+  view(){return {...this.status(),codexModel:this.codex.defaultModel,activeId:this.state.activeId,allowIndependentChat:this.#allowIndependentChat(this.#defaultProfile()),presets:this.presets,profiles:this.state.profiles.map(profile=>this.publicProfile(profile))};}
   async mutate(fn){const result=this.tail.then(async()=>{await this.ready;const previous=this.state,next=structuredClone(previous);const value=await fn(next);await this.store.writeText(JSON.stringify(next));this.state=next;this.onChange(this.view());return value??this.view();});this.tail=result.catch(()=>{});return result;}
   validateDraft(draft,previous=null){
     if(!draft||typeof draft!=='object'||Array.isArray(draft))throw Error('连接配置格式无效');const preset=this.presets.find(value=>value.kind===draft.kind);if(!preset)throw Error('请选择受支持的厂商');
@@ -74,7 +75,19 @@ export class ModelRouter{
   async remove(id){return this.mutate(async state=>{this.unlocked(id);const removed=state.profiles.find(p=>p.id===id);if(isSubscription(removed)){this.localAI.forget(removed);await this.localAI.sessions.clear({connectionId:id},true);}if(!state.profiles.some(profile=>profile.id===id))throw Error('连接不存在');this.cancelBackground(id);state.profiles=state.profiles.filter(profile=>profile.id!==id);if(state.activeId===id){state.activeId=null;this.setEnabled(false);}});}
   materialize(profile){if(!profile||!profile.model)throw Error('请先选择连接并填写模型 ID');if(isSubscription(profile)){this.localAI.require(profile);return {...profile};}if(profile.kind==='codex')return {...profile};let key='';if(profile.keyCiphertext){try{key=this.crypto.decryptString(Buffer.from(profile.keyCiphertext,'base64'));}catch{throw Error('API Key 无法解密，请重新填写');}}if(!key&&!localEndpoint(profile.baseUrl))throw Error('请先填写 API Key');return {...profile,key};}
   async activate(id){return this.mutate(state=>{this.unlocked();const profile=state.profiles.find(value=>value.id===id);this.materialize(profile);if(state.activeId!==id)this.cancelBackground(state.activeId);state.activeId=id;if(this.codex.enabled)this.codex.setEnabled(false);});}
-  setEnabled(value){if(value)this.materialize(this.selected());this.enabled=!!value;if(!this.enabled){for(const turn of this.turns)turn.controller.abort(turnCancelled(chatDisabled()));for(const controller of this.controllers)controller.abort();this.codex.setEnabled(false);}this.onChange(this.state?this.view():null);}
+  #allowIndependentChat(selected){
+    return selected?.kind==='antigravity'&&this.state.profiles.some(profile=>{
+      if(profile.id===selected.id||!profile.model||profile.enabled===false||profile.capabilities?.chat===false)return false;
+      return profile.kind==='codex'&&profile.protocol==='codex';
+    });
+  }
+  validateChatEnable(){
+    const selected=this.#defaultProfile();
+    // Chat permission never chooses a fallback. A role-bound turn still has
+    // to validate its own profile, as does any turn using the Google default.
+    if(!this.#allowIndependentChat(selected))this.materialize(selected);
+  }
+  setEnabled(value){if(value)this.validateChatEnable();this.enabled=!!value;if(!this.enabled){for(const turn of this.turns)turn.controller.abort(turnCancelled(chatDisabled()));for(const controller of this.controllers)controller.abort();this.codex.setEnabled(false);}this.onChange(this.state?this.view():null);}
   listProviders(){return this.state.profiles.map(profile=>({id:profile.id,name:profile.name}));}
   listModels(id){const profile=this.state.profiles.find(value=>value.id===id);if(!profile)return [];return [...(profile.models??[]),...(profile.model&&!(profile.models??[]).some(value=>value.id===profile.model)?[{id:profile.model,name:profile.model}]:[])].map(model=>({...model,...(this.protocols===API_PROTOCOLS?{imageCapability:this.imageCapability({...profile,model:model.id})}:{})}));}
   resolveModelInfo(providerId,modelId){const profile=this.selected()?.id===providerId?this.selected():this.state.profiles.find(p=>p.id===providerId),effort=profileEffort(profile);return {reasoning:{efforts:effort?[{id:effort}]:[]}};}
@@ -166,6 +179,8 @@ export class ModelRouter{
       }
       if(profile.kind==='codex')options.observeWireSystemMode?.(mode,!allowed);
       else if(options.observeWireSystemMode)scoped.observeWireInput=reusable=>options.observeWireSystemMode(mode,reusable);
+      // Policy lookup or a yielded status can outlive the user's chat switch.
+      request.controller.signal.throwIfAborted();
       if(profile.kind==='codex'){this.codex.setEnabled(true);const args={...scoped,connectionIdentity:connectionIdentity(profile),model:profile.model,reasoningEffort:profileEffort(profile),signal:request.controller.signal};yield* this.observeNativeSearch(this.codex.streamForConnection?this.codex.streamForConnection(profile.id,args):this.codex.stream(args),scoped);}else yield* this.observeNativeSearch(this.streamWithRetry(profile,scoped,request.controller.signal),scoped);
       request.controller.signal.throwIfAborted();
     }catch(error){const reason=request.controller.signal.reason;if(reason?.code==='ABORT_ERR'||idle&&reason?.code==='GAME_MODEL_TIMEOUT')throw reason;throw error;}

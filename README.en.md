@@ -16,7 +16,7 @@
 
 **AI Buddy app** (this repository) · [Bilibili Companion plugin](https://github.com/lXiaoSel1/AI-Buddy-Bilibili) · [QQ Connect plugin](https://github.com/lXiaoSel1/AI-Buddy-QQ) · [Card Games plugin](https://github.com/lXiaoSel1/AI-Buddy-Card-Games) · [Voice plugins](https://github.com/lXiaoSel1/AI-Buddy-Voice)
 
-<!-- ai-buddy-source-version: 2.1.3 -->
+<!-- ai-buddy-source-version: 2.1.4 -->
 **Current release [v2.1.3](https://github.com/lXiaoSel1/ai-buddy/releases/tag/v2.1.3)** · [Antigravity model and reasoning settings](docs/RELEASE-2.1.3.en.md)
 
 - **Choose a model in Local Antigravity.** Open **AI connections → Local AI → Local Antigravity**. Choose a model by name, check its ID and select a supported reasoning effort. Switching models checks quota again and restores the model default. Existing Codex connections stay unchanged.

@@ -18,18 +18,19 @@ export const serviceError=()=>localFailure('LOCAL_AI_SERVICE','官方订阅服�
 export const cancelled=()=>localFailure('ABORT_ERR','本机对话已取消');
 export const delta=text=>({type:'text-delta',text});
 const encode=value=>JSON.stringify(value)+'\n';
-export function isolatedEnvironment(cwd){
+export function isolatedEnvironment(cwd,kind){
   const env={};
   // No key, credential helper, proxy, custom endpoint, hook or loader variables.
   for(const key of ['SystemRoot','WINDIR','USERPROFILE','APPDATA','LOCALAPPDATA','HOME','LANG'])
     if(process.env[key])env[key]=process.env[key];
   env.TMP=env.TEMP=env.TMPDIR=cwd;
+  if(kind==='antigravity')env.AGY_CLI_DISABLE_AUTO_UPDATE='true';
   return env;
 }
 export async function runIsolated(context,adapter){
   const {options,file,spawnImpl=spawn}=context;
   const root=resolve(tmpdir()),cwd=await mkdtemp(join(root,'buddy-session-'));
-  let child,forced,exited,abort;
+  let child,forced,exited,abort,lock;
   const dispose=async()=>{
     if(abort)options.signal.removeEventListener('abort',abort);
     if(child){
@@ -46,8 +47,14 @@ export async function runIsolated(context,adapter){
     if(dirname(resolve(cwd))===root)await rm(cwd,{recursive:true,force:true,maxRetries:3,retryDelay:60});
   };
   try{
-    const env=isolatedEnvironment(cwd);
+    const env=isolatedEnvironment(cwd,context.profile?.kind);
     const args=await adapter.argumentsFor({...context,cwd});
+    if(file.officialPin&&context.lockFile){
+      lock=await context.lockFile(file,context.profile.kind,cwd);
+      if(!lock?.alive())throw localFailure('LOCAL_AI_CHANGED','官方客户端已更新，请重新检查连接。');
+    }
+    if(context.runtimeLock&&!context.runtimeLock.alive())
+      throw localFailure('LOCAL_AI_CHANGED','官方客户端已更新，请重新检查连接。');
     options.signal.throwIfAborted();
     child=spawnImpl(file.path,args,{cwd,env,windowsHide:true,stdio:['pipe','pipe','pipe'],shell:false});
     let broken=false;
@@ -61,7 +68,8 @@ export async function runIsolated(context,adapter){
       if(broken||!child.stdin.writable)throw protocolError();
       child.stdin.write(encode(value));
     };
-    const session={...context,send,cwd,child,exited};
+    const session={...context,send,cwd,child,exited,
+      ...(context.profile?.kind==='antigravity'&&{launchArgs:args})};
     abort=()=>{
       try{adapter.cancel?.(session)}catch{}
       child.stdin.end();
@@ -93,8 +101,11 @@ export async function runIsolated(context,adapter){
     session.events=events();
     return {session,dispose};
   }catch(error){
+    await lock?.release();
+    lock=null;
     await dispose();
     if(options.signal.aborted)throw cancelled();
+    if(error?.code==='LOCAL_AI_CHANGED')throw error;
     throw protocolError();
-  }
+  }finally{await lock?.release();}
 }

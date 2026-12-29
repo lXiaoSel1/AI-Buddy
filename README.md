@@ -16,7 +16,7 @@
 
 **AI 酱本体**（本仓库） · [B站陪伴插件](https://github.com/lXiaoSel1/AI-Buddy-Bilibili) · [QQ连接插件](https://github.com/lXiaoSel1/AI-Buddy-QQ) · [一起玩牌插件](https://github.com/lXiaoSel1/AI-Buddy-Card-Games) · [语音插件](https://github.com/lXiaoSel1/AI-Buddy-Voice)
 
-<!-- ai-buddy-source-version: 2.1.3 -->
+<!-- ai-buddy-source-version: 2.1.4 -->
 **当前版本 [v2.1.3](https://github.com/lXiaoSel1/ai-buddy/releases/tag/v2.1.3)** · [Antigravity 模型与推理强度设置](docs/RELEASE-2.1.3.md)
 
 - **在本机 Antigravity 中选择模型。** 打开 **AI 连接 → 本机 AI → 本机 Antigravity**，按名称选模型，核对 ID，再选择该模型支持的推理强度。切换模型会重新核对额度，推理强度恢复为模型默认值。已有的 Codex 连接保持原样。

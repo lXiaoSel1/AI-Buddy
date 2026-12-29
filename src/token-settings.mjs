@@ -25,7 +25,7 @@ export function AntigravityPreview({preview}){
      return h('tr',{key:i},...cells.map((value,j)=>h('td',{key:j,className:j>=3?'r':''},value??missing)));
     })))));
 }
-export function TokenSettings({sourceId,timeZone}){
+export function TokenSettings({sourceId,model,from,to,rawChannel,timeZone}){
  const [view,setView]=useState(null),[draft,setDraft]=useState(null),[preview,setPreview]=useState(null),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[tab,setTab]=useState(sourceId?'attribution':'sources'),[alias,setAlias]=useState({id:'',name:'',kind:'provider'}),[imports,setImports]=useState(null);
  useEffect(()=>{window.whale.tokens.action('get').then(setView).catch(e=>setMessage(e.message));return window.whale.onSources(setView);},[]);
  async function run(action,args){setBusy(true);setMessage('');try{const result=await window.whale.tokens.action(action,args);if(action==='preview')setPreview(result);else setView(result);setMessage(action==='refresh'?t("检测完成"):action==='preview'?t("本地检查完成"):t("已保存"));return result;}catch(e){setMessage(e.message);return null;}finally{setBusy(false);}}
@@ -49,7 +49,7 @@ export function TokenSettings({sourceId,timeZone}){
  return h('div',{className:'token-settings ws-page'},h('div',{className:'ws-page-head'},h('div',null,h('h1',{className:'ws-ptitle'},t("Token 检测")),h('p',{className:'ws-meta'},t("只读本机记录 · 不调用模型"))),h('div',{className:'ws-row-btns'},h('button',{className:'ui-btn',disabled:busy,onClick:()=>run('refresh')},Icon('refresh'),t("重新检测")),h('button',{className:'ui-btn primary',disabled:busy,onClick:()=>edit(blank())},Icon('plus'),t("添加数据源")))),
   h('div',{className:'ui-seg ws-seg',role:'tablist','aria-label':t("Token 检测")},...tabs.map(([id,label])=>h('button',{key:id,type:'button',role:'tab','aria-selected':tab===id,onClick:()=>setTab(id)},label))),
   message&&h('p',{role:'status',className:'ws-muted'},message),
-  tab==='attribution'?h(AttributionSettings,{sources:view.sources,sourceId,timeZone}):tab==='providers'?h(React.Fragment,null,
+  tab==='attribution'?h(AttributionSettings,{sources:view.sources,sourceId,model,from,to,rawChannel,timeZone}):tab==='providers'?h(React.Fragment,null,
    h('section',{className:'ws-card ws-set'},h('h2',{className:'ws-sec'},t("服务平台")),h('p',{className:'ws-meta'},t("模型厂商与服务平台分别识别。平台未知时，可在服务归属中补充。")),h('div',{className:'ws-pgrid token-provider-list'},...Object.entries({...PLATFORM_NAMES,...view.aliases}).map(([id,name])=>h('div',{key:id,className:'ws-pchip'},h('b',null,name),h('code',null,id))))),
    h('section',{className:'ws-card ws-set'},h('h2',{className:'ws-sec'},t("模型显示名称")),h('p',{className:'ws-meta'},t("给难认的 ID 起个好认的名字，只改显示，不改统计。")),
     h('div',{className:'ws-alias filters'},h('label',{className:'ws-fld'},h('span',null,t("类型")),h('select',{value:alias.kind,onChange:e=>setAlias({...alias,kind:e.target.value})},h('option',{value:'provider'},t("服务平台名称")),h('option',{value:'model'},t("模型显示名称")))),h('label',{className:'ws-fld'},h('span',null,t("提供方 / 模型 ID")),h('input',{placeholder:t("如 gpt-5.5-codex"),value:alias.id,onChange:e=>setAlias({...alias,id:e.target.value})})),h('label',{className:'ws-fld'},h('span',null,t("显示名称")),h('input',{placeholder:t("如 Codex 5.5"),value:alias.name,onChange:e=>setAlias({...alias,name:e.target.value})})),h('button',{className:'ui-btn primary',disabled:busy||!alias.id.trim()||!alias.name.trim(),onClick:()=>run('alias',alias)},t("保存名称"))),

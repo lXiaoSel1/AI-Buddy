@@ -144,7 +144,7 @@ export function LocalAIEditor({draft,api,busy,run,setDraft,models,setModels,attr
   };
   const facts=[
     [t('命令行程序'),state(info?.installed,'已发现','未发现')],
-    [t('文件版本'),info?.version||t('待核实')],
+    [claude?t('文件版本'):t('CLI 版本'),info?.version||t('待核实')],
     [t('当前套餐'),info?.tier||t('待核实')],
     [t('登录状态'),state(info?.loggedIn,'已登录','未登录')],
     [t('额外计费'),state(info?.extraCredits,'已开启','已关闭')],
@@ -169,7 +169,7 @@ export function LocalAIEditor({draft,api,busy,run,setDraft,models,setModels,attr
       h('button',{type:'button',className:'ui-btn sm',disabled:busy,onClick:()=>run(choose)},t('指定已安装程序')),
       h('button',{type:'button',className:'ui-btn sm',disabled:busy,onClick:()=>run(()=>api.localHelp(draft.kind))},t('官方安装与登录指南'))),
     claude&&h('small',null,t('仅检查官方 Claude Code 的版本、登录和套餐，个人订阅请在官方客户端使用。')),
-    !claude&&h('small',null,t('使用 Antigravity CLI 1.6.4 和 Google AI Ultra。请在 /config 中关闭 Use AI Credits。群聊只在你发言或点推进后回复。')),
+    !claude&&h('small',null,t('Antigravity CLI 更新后，请点「检查连接」重新核验。仅限 Google AI Ultra 个人订阅，请在官方客户端关闭 Use AI Credits。群聊只在你发言或点推进后优先回复一次。')),
     h('div',{className:'ws-fgrid',style:{gridTemplateColumns:'repeat(auto-fit,minmax(min(128px,100%),1fr))',gap:'12px',margin:'6px 0'}},...facts.map(([label,value])=>
       h('div',{key:label,className:'ws-fld',style:{gap:2,overflowWrap:'anywhere'}},
         h('span',{style:{fontSize:12,color:'var(--buddy-muted,#a7bad6)'}},label),h('b',{style:{fontSize:14}},value)))),

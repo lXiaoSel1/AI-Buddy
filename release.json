@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "version": "2.1.3",
-  "stage": "published",
+  "version": "2.1.4",
+  "stage": "approved",
   "publishedVersion": "2.1.3",
   "resourceBaseVersion": "2.0.5",
   "runtimeBaseVersion": "2.0.4",
-  "installerVersion": "2.1.3"
+  "installerVersion": "2.1.4"
 }

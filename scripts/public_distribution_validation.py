@@ -8,11 +8,11 @@ import stat
 import shutil
 from uuid import uuid4
 
-APPLICATION_VERSION = '2.1.3'
+APPLICATION_VERSION = '2.1.4'
 MEDIA_BASE_VERSION = '1.9.2'
 BASELINE_SHA256 = '12ac599d424e678acb1c7f964c65551fdc48dc40ac31ea47facb253256a7b871'
 APPROVAL_SHA256 = '30f610d52dc03aee82baaddd31e1f081abd2be22758c3e66e7a74235e30428fb'
-INVENTORY_SHA256 = 'f10ee2cf77724602f01d1e46d36b51fcb2d963dce0b6bd59aaea00843db4190d'
+INVENTORY_SHA256 = '0ebac09c21378d2ab9eedb329f6980c7a3ae5c822d30da5918d3c78c74e83878'
 CHARACTERS = ('deepseek', 'claude', 'grok', 'seed', 'kimi', 'qwen', 'minimax', 'chatgpt', 'gemini', 'glm', 'hunyuan')
 
 

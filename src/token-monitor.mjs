@@ -1,3 +1,4 @@
+import {attributionRows} from './usage-cost.mjs';
 import {usageProjection,usageInvalidation} from './usage-invalidation.mjs';
 import {persistWorkSource} from './work-source-registry.mjs';
 import {isDeepStrictEqual} from 'node:util';
@@ -331,7 +332,7 @@ export class TokenMonitor {
  async action(action,args={}){
   await this.workUsage.ready;this.workUsage.assertEditable(action,args);
   if(action==='statistics'||action==='statistics-export'){this.syncAnalytics();const options={...args,timeZone:args.timeZone||this.timeZone};if(action==='statistics-export')return this.analytics.export(options,args.format,this.prices);const result=this.analytics.query(options,this.prices);return {...result,platformCatalog:platformCatalog(result.facets.provider,this.sources.state?.aliases||{})};}
-  if(action.startsWith('attribution-')){await this.attribution.ready;this.syncAnalytics();if(action==='attribution-get')return this.attribution.view();if(action==='attribution-preview')return this.attribution.preview(args,this.analytics.rows.values(),this.timeZone);let result;if(action==='attribution-save')result=await this.attribution.save(args,this.analytics.rows.values(),this.timeZone);else if(action==='attribution-remove')result=await this.attribution.remove(args.id);else throw Error('Unknown attribution action');this.syncAnalytics();return result;}
+  if(action.startsWith('attribution-')){await this.attribution.ready;this.syncAnalytics();if(action==='attribution-get')return this.attribution.view();if(action==='attribution-preview')return this.attribution.preview(args,attributionRows(this.analytics.rows.values()),this.timeZone);let result;if(action==='attribution-save')result=await this.attribution.save(args,attributionRows(this.analytics.rows.values()),this.timeZone);else if(action==='attribution-remove')result=await this.attribution.remove(args.id);else throw Error('Unknown attribution action');this.syncAnalytics();return result;}
   if(action==='prices-catalog'){this.syncAnalytics();return this.prices.catalog(args,this.analytics.priceIdentities.values());}
   if(action==='prices-get')return this.prices.view();
   if(action==='prices-save')return this.prices.save(args);

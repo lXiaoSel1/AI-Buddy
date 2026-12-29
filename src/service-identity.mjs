@@ -19,11 +19,17 @@ export function connectionIdentity(profile){
 export function resolveIdentity(row,source={}){
  const saved=row.connectionIdentity,raw=String(row.actualProvider&&row.actualProvider!=='unknown'?row.actualProvider:row.reportedProvider||'');
  const rawChannel=saved?.channel||row.rawChannel||raw||'unknown';
- let platform=saved?.servicePlatform||platformId(raw,row.sourceId||source.id),channel=saved?.channel||(raw==='codex'?'codex':raw==='deepseek-account'?'deepseek-account':raw||'unknown'),billingRoute=saved?.billingRoute||row.billingRoute||'unknown',basis=saved?.basis||(platform!=='unknown'?'日志提供方字段':'日志未提供服务平台'),assignment='recorded';
+ const recordedRoute=row.attributionRule?row.originalBillingRoute:row.billingRoute;
+ let billingRoute=saved?.billingRoute&&saved.billingRoute!=='unknown'?saved.billingRoute:recordedRoute||'unknown';
+ const savedPlatform=saved?.servicePlatform&&saved.servicePlatform!=='unknown';
+ const toolOnly=['codex','claude-code','antigravity'].includes(raw.trim().toLowerCase());
+ let platform=savedPlatform?saved.servicePlatform:toolOnly?'unknown':platformId(raw,row.sourceId||source.id);
+ const channel=saved?.channel||raw||'unknown';
+ let basis=savedPlatform&&saved.basis||(platform!=='unknown'?'日志提供方字段':saved?.basis||'日志未提供服务平台'),assignment='recorded';
  // Old companion records stored connection kinds, not service addresses.
  if(row.tool==='companion'&&!saved){platform='unknown';basis='旧记录仅保存调用通道';}
- if(raw==='deepseek-account')billingRoute='account';
- if(/coding-plan|for-coding/.test(raw))billingRoute='coding-plan';
+ if(billingRoute==='unknown'&&raw==='deepseek-account')billingRoute='account';
+ if(billingRoute==='unknown'&&['kimi-for-coding','minimax-coding-plan','zhipuai-coding-plan'].includes(raw))billingRoute='coding-plan';
  if(platform==='unknown'&&source.aliasProvider){platform=platformId(source.aliasProvider,source.id);basis='来源设置：仅补充未知平台';assignment='user';}
  return {serviceProvider:platform,servicePlatform:platform,modelVendor:providerFor(String(row.model||'').split('/').at(-1)),rawProvider:raw,rawChannel,channel,billingRoute,identityBasis:basis,identityAssignment:assignment,connectionIdentity:saved};
 }
