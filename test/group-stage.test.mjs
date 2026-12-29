@@ -3,6 +3,7 @@ import test from 'node:test';
 import {recordMoodRequest} from './support/mood-request.mjs';
 import assert from 'node:assert/strict';
 import {mkdtempSync} from 'node:fs';
+import {mkdtempDisposable} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createGalgame} from '../src/galgame-host.mjs';
@@ -124,8 +125,12 @@ test('Legacy custom sprites remain discoverable for off-screen members; stage pr
  await f.game.action('companion-group-camera',{cameraMode:'wide'});const data=(await readCompanionExport(f.game,'companion-group-export'));assert.equal(data.groups[0].cameraMode,'wide');await f.game.action('companion-group-save',{id:f.group.id,name:'changed after export'});await f.game.action('companion-conversation-import',{data});const group=(await state(f.game)).groups.find(g=>g.importedFrom===f.group.id);assert.equal(group.cameraMode,'wide');assert.deepEqual(group.stageOrder,data.groups[0].stageOrder);assert.equal(group.sceneTemplate,'library');assert.equal(group.autoPhoto,false);
  }finally{await f.game.close();}
 });
-test('Dedicated deleted, disabled and non-chat profiles report failure instead of using the global model',()=>{
- const router=Object.create(ModelRouter.prototype);router.state={activeId:'global',profiles:[{id:'global',model:'G'},{id:'disabled',model:'D',enabled:false},{id:'image',model:'I',capabilities:{chat:false}},{id:'glm',name:'GLM API',model:'glm-fixture'}]};router.context={getStore:()=>null};
+test('Dedicated deleted, disabled and non-chat profiles report failure instead of using the global model',async t=>{
+ const root=await mkdtempDisposable(join(tmpdir(),'group-route-'));
+ let router;
+ t.after(async()=>{try{await router?.close();}finally{await root.remove();}});
+ router=await new ModelRouter({dataRoot:root.path,codex:{setEnabled(){}},fetchImpl:assert.fail}).ready;
+ router.state={activeId:'global',profiles:[{id:'global',model:'G'},{id:'disabled',model:'D',enabled:false},{id:'image',model:'I',capabilities:{chat:false}},{id:'glm',name:'GLM API',model:'glm-fixture'}]};
  assert.equal(router.resolveConnection().model,'G');assert.equal(router.resolveConnection({enabled:true,connectionId:'glm'}).model,'glm-fixture');for(const id of ['missing','disabled','image']){const route=router.resolveConnection({enabled:true,connectionId:id});assert.ok(route.error);assert.notEqual(route.model,'G');}
 });
 test('Photo reference-capacity failure submits no job; selecting fewer actual participants retries safely',async()=>{

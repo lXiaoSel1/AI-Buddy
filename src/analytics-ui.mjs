@@ -1,7 +1,7 @@
 import {t} from './i18n.mjs';
 import React,{useEffect,useState,useRef} from 'react';
 import {TOOL_NAMES,providerLabel} from './token-types.mjs';
-import {platformLabel,BILLING_ROUTES} from './service-identity.mjs';
+import {IdentityDetails,CostDetails} from './cost-ui.mjs';
 import {defaultViews,defaultView,SORT_OPTIONS,compactNumber} from './statistics-views.mjs';
 import {effectiveUsageOptions} from './usage-query.mjs';
 import {StatisticsModal} from './statistics-modal.mjs';
@@ -37,16 +37,11 @@ function Adjust({page,tab,current,result,settings,onApply,onClose}){
 }
 function UsageDetails({detail,onAttribution,settings}){
  const r=detail.result;if(!r)return h('p',{className:detail.error?'ws-errtxt':'ws-muted'},detail.error||t("读取详情…"));
- const source=id=>settings?.tokenSources?.sources.find(s=>s.id===id)?.name||id;
  return h(React.Fragment,null,detail.path&&h('p',{className:'full-path ws-path'},detail.path),
   h('div',{className:'ws-mini-stats'},...[['total',t("总 Token")],['input',t("未缓存输入")],['output',t("输出")],['requests',t("请求")]].map(([k,name])=>h('div',{key:k,className:'ws-mini'},h('small',null,name),h('b',{title:amount(r.totals,k)},figure(amount(r.totals,k,true)))))),
   h('dl',{className:'ws-dl stats-breakdown'},...Object.entries({totalInput:t("总输入"),cacheRead:t("缓存读取"),cacheWrite:t("缓存写入"),reasoning:t("推理（输出细分）")}).map(([k,name])=>h(React.Fragment,{key:k},h('dt',null,name),h('dd',null,amount(r.totals,k))))),
   (r.totals.fieldMissing?.input??0)>0&&(r.totals.fieldMissing?.totalInput??0)<r.totals.requests&&h('p',{className:'ws-muted'},t('部分请求只提供总输入，缓存拆分未知。')),
-  (r.identities||[]).length>0&&h('h3',{className:'ws-sec'},t("服务归属")),
-  ...(r.identities||[]).map((i,n)=>{const unknown=i.serviceProvider==='unknown';return h('section',{className:'ws-identity stats-identity'+(unknown?' unknown':''),key:n},
-   h('div',{className:'ws-identity-head'},h('b',null,platformLabel(i.serviceProvider)),tag(unknown?t("待补充"):t(BILLING_ROUTES[i.billingRoute]||i.billingRoute)),h('span',{className:'spacer'}),unknown?h('button',{className:'ui-btn sm primary',onClick:()=>onAttribution(i.sourceId)},t("补充归属")):h('span',{className:'ws-muted ws-tabular'},fmt(i.usage.requests)+t(" 次请求"))),
-   h('span',null,(TOOL_NAMES[i.tool]||i.tool)+' / '+providerLabel(i.modelVendor)+' / '+(i.model||t("模型未提供"))),
-   h('small',null,t("通道：")+i.channel+' · '+i.identityBasis+' · '+t("来源：")+source(i.sourceId)));}));
+  h(IdentityDetails,{result:r,settings,onAttribution}));
 }
 function BigCard({title,usage,onClick,primary=false,icon=null,label=null,children}){
  return h('button',{className:'stats-big-card ws-stat'+(primary?' stats-total':''),onClick,'data-stat-card':title},
@@ -74,10 +69,12 @@ function UsageOverview({result,visibleTools,showUsage,spark,label,monitor,onProj
    ...result.sessions.slice(0,5).map(s=>{const st=status(s);return h('button',{key:s.key,className:'ws-rrow',onClick:()=>showUsage(t("工作详情"),{tool:s.tool,sessionId:s.sessionId},s.workspace)},h('span',{className:'ws-who'},h('span',{className:'ws-tool-ico'},Icon('terminal')),h('span',null,h('strong',null,shortPath(s.workspace)),h('small',null,(TOOL_NAMES[s.tool]||s.tool)+' · '+(s.model||t("模型未提供"))))),st?h(StatusPill,{tone:st[0]},t(st[1])):h('span',null),h('span',{className:'ws-tok',title:amount(s.usage,'total')},figure(amount(s.usage,'total',true))));})));
 }
 function CostOverview({result,setModal,label}){
- const c=result.cost,coverage=c.tokenCoverage,missing=[...new Set((c.unpriced||[]).map(r=>r.model).filter(Boolean))];
+ const c=result.cost,coverage=c.tokenCoverage,partialCount=(c.partials||[]).reduce((n,row)=>n+row.requests,0);
  return h('div',{className:'stats-large-grid ws-cov'},...Object.entries(c.amounts).map(([currency,n])=>h('button',{key:currency,className:'stats-big-card ws-stat',onClick:()=>setModal('cost')},h('span',{className:'ws-stat-top'},h('span',{className:'ws-stat-title'},t("预估费用 · ")+currency),tag(label)),h('strong',{className:'ws-num',title:fmt(n)+' '+currency},figure(compactNumber(n))),h('small',null,t("按模型单价估算 · 非实际账单")))),
   h('button',{className:'stats-big-card ws-stat',onClick:()=>setModal('cost')},h('span',{className:'ws-stat-top'},h('span',{className:'ws-stat-title'},t("Token 估算覆盖率")),tag(label)),h('strong',{className:'ws-num'},coverage==null?'—':figure((coverage*100).toFixed(1)+'%')),h('small',{title:fmt(c.pricedTokens)+' / '+fmt(c.allTokens)+' Token'},t("已覆盖 ")+compactNumber(c.pricedTokens)+t(" / 已记录 ")+compactNumber(c.allTokens)+' Token'+(c.missingTokenRequests?' · '+c.missingTokenRequests+t(" 次请求未提供总量"):'')),h('span',{className:'ws-meter','aria-hidden':true},h('b',{style:{width:Math.max(coverage?1:0,Math.round((coverage||0)*100))+'%'}}))),
-  h('div',{className:'ws-card ws-cov-side'},!Object.keys(c.amounts).length&&h('div',{className:'ui-alert warn',role:'status'},Icon('alert',{size:16}),h('div',null,h('b',null,t("当前记录暂不能估算费用")),missing.length>0&&h('div',{className:'ws-text'},missing.slice(0,3).join('、')+t(" 还没有参考价格。补上价格后会自动重新计算。")))),
+  h('div',{className:'ws-card ws-cov-side'},
+   partialCount>0&&h('div',{className:'ws-muted'},fmt(partialCount)+t(' 次请求仅能部分估算，已单独列出。')),
+   !Object.keys(c.amounts).length&&!partialCount&&h('p',{className:'ws-muted'},t("当前记录暂不能估算费用")),
    h('div',{className:'ws-row-btns'},h('button',{className:'ui-btn primary',onClick:()=>setModal('prices')},Icon('coin'),t("价格设置")),h('button',{className:'ui-btn',onClick:()=>setModal('cost')},t("查看详情")))));
 }
 function Projects({result,filters,save,showUsage}){
@@ -127,7 +124,7 @@ export function UsageGapNotice({count,onDismiss}){
  return h('div',{className:'ui-alert warn usage-gap',role:'status'},Icon('alert',{size:16}),h('div',null,count+t(" 条请求缺少完整用量，合计为已记录部分。")),onDismiss&&h('button',{type:'button',className:'ui-icon-btn sm','aria-label':label,title:label,onClick:onDismiss},Icon('close',{size:14})));
 }
 export function AnalyticsPage({page='overview',settings,revision,onManage,onSaved,onAttribution,onPage,monitor}){
- const [tab,setTab]=useState('usage'),[result,setResult]=useState(null),[spark,setSpark]=useState(null),[error,setError]=useState(''),[refresh,setRefresh]=useState(0),[loading,setLoading]=useState(true),[modal,setModal]=useState(null),[detail,setDetail]=useState(null),[more,setMore]=useState(null),[priceSearch,setPriceSearch]=useState(''),[priceVersion,setPriceVersion]=useState(''),detailId=useRef(0),refreshQuery=useRef(null),moreRef=useRef(null),errorsRef=useRef(null);
+ const [tab,setTab]=useState('usage'),[result,setResult]=useState(null),[spark,setSpark]=useState(null),[error,setError]=useState(''),[refresh,setRefresh]=useState(0),[loading,setLoading]=useState(true),[modal,setModal]=useState(null),[detail,setDetail]=useState(null),[more,setMore]=useState(null),[priceDraft,setPriceDraft]=useState(null),[priceVersion,setPriceVersion]=useState(''),detailId=useRef(0),refreshQuery=useRef(null),moreRef=useRef(null),errorsRef=useRef(null);
  const views=settings?.preferences.statisticsViews||defaultViews(),filters=views[page]||defaultView(page),zone=settings?.preferences.statisticsTimeZone||'America/New_York',isQuota=page==='overview'&&tab==='quota';
  const {visibleTools}=filters,query=effectiveUsageOptions(filters),queryKey=JSON.stringify(query),pet=settings?.effectivePetCharacter||settings?.petCharacterId||'deepseek';
  useEffect(()=>{
@@ -145,7 +142,7 @@ export function AnalyticsPage({page='overview',settings,revision,onManage,onSave
   return()=>{live=false;clearTimeout(timer);if(refreshQuery.current===enqueue)refreshQuery.current=null;};
  },[page,queryKey,zone,isQuota]);
  useEffect(()=>{refreshQuery.current?.();},[revision,refresh]);
- useEffect(()=>{setModal(null);setDetail(null);setMore(null);setResult(null);setSpark(null);detailId.current++;},[page]);
+ useEffect(()=>{setPriceDraft(null);setModal(null);setDetail(null);setMore(null);setResult(null);setSpark(null);detailId.current++;},[page]);
  // the "More" menu closes on Escape or a click anywhere else
  useEffect(()=>{if(!more)return;const close=()=>setMore(null),away=e=>{if(!moreRef.current?.contains(e.target))close();},key=e=>{if(e.key==='Escape'){close();moreRef.current?.querySelector('button')?.focus();}},scroller=document.querySelector('.content');document.addEventListener('pointerdown',away,true);document.addEventListener('keydown',key);scroller?.addEventListener('scroll',close,{passive:true});window.addEventListener('resize',close);return()=>{document.removeEventListener('pointerdown',away,true);document.removeEventListener('keydown',key);scroller?.removeEventListener('scroll',close);window.removeEventListener('resize',close);};},[more]);
  async function save(value){const updated=await window.whale.setSettings({statisticsViews:{...views,[page]:value}});onSaved?.(updated);setModal(null);}
@@ -173,11 +170,9 @@ export function AnalyticsPage({page='overview',settings,revision,onManage,onSave
   !isQuota&&loading&&!result&&h(Skeleton),report,
   !isQuota&&errors.length>0&&h('details',{className:'ws-details read-errors',ref:errorsRef},h('summary',null,Icon('alert',{size:16}),errors.length+t(" 个日志读取问题")),...errors.slice(0,10).map(e=>h('p',{key:e.path},e.path+' · '+e.message))),
   modal==='adjust'&&h(Adjust,{page,tab,current:filters,result,settings,onApply:save,onClose:()=>setModal(null)}),
-  modal==='prices'&&h(StatisticsModal,{title:t("价格设置"),subtitle:t("每百万 Token 的参考单价，跟随实际 Token 计算"),wide:true,onClose:()=>{setModal(null);setPriceSearch('');setRefresh(n=>n+1);},footer:h(React.Fragment,null,h('span',{className:'ws-foot-note'},priceVersion&&t("价格版本 ")+stamp(priceVersion)),h('span',{className:'spacer'}),h('button',{className:'ui-btn primary',onClick:()=>{setModal(null);setPriceSearch('');setRefresh(n=>n+1);}},t("完成")))},h(PriceEditor,{initialSearch:priceSearch,onVersion:setPriceVersion})),
-  modal==='cost'&&result&&h(StatisticsModal,{title:t("费用明细"),subtitle:result.cost.basis,wide:true,onClose:()=>setModal(null),footer:h(React.Fragment,null,h('span',{className:'ws-foot-note'},t("价格版本 ")+stamp(result.cost.catalog?.version)),h('span',{className:'spacer'}),h('button',{className:'ui-btn',onClick:()=>setModal(null)},t("关闭")))},
-   h('div',{className:'ui-note'},Icon('info',{size:16}),h('div',null,t("优先使用已配置价格；服务平台或计费路线未记录时，按该模型的 API 参考价格估算。"))),
-   h('h3',{className:'ws-sec'},t("已估算"),tag((result.cost.estimates||[]).length)),(result.cost.estimates||[]).length?table([t("参考价格 / 模型"),t("金额"),t("来源"),t("请求")],result.cost.estimates.map((r,i)=>h('tr',{key:i},h('td',null,h('b',null,r.model),h('small',null,platformLabel(r.provider))),h('td',{className:'r'},fmt(r.amount)+' '+r.currency),h('td',null,r.source),h('td',{className:'r'},fmt(r.requests))))):h('p',{className:'ws-muted'},t("当前范围还没有能估算的请求。")),
-   h('h3',{className:'ws-sec'},t("暂未覆盖"),tag(result.cost.unpriced.length)),result.cost.unpriced.length>0&&table([t("服务平台 / 模型"),t("原因"),t("请求"),''],result.cost.unpriced.map((r,i)=>h('tr',{key:i},h('td',null,h('b',null,r.model),h('small',null,platformLabel(r.provider))),h('td',null,r.reason),h('td',{className:'r'},fmt(r.requests)),h('td',{className:'r'},h('button',{className:'ui-btn ghost sm',onClick:()=>{setPriceSearch(r.model||'');setModal('prices');}},t("去补价格"))))))),
+  modal==='prices'&&h(StatisticsModal,{title:t("价格设置"),subtitle:t("每百万 Token 的参考单价，跟随实际 Token 计算"),wide:true,onClose:()=>{setModal(null);setPriceDraft(null);setRefresh(n=>n+1);},footer:h(React.Fragment,null,h('span',{className:'ws-foot-note'},priceVersion&&t("价格版本 ")+stamp(priceVersion)),h('span',{className:'spacer'}),h('button',{className:'ui-btn primary',onClick:()=>{setModal(null);setPriceDraft(null);setRefresh(n=>n+1);}},t("完成")))},h(PriceEditor,{initialSearch:priceDraft?.model||'',initialRate:priceDraft,onVersion:setPriceVersion})),
+  modal==='cost'&&result&&h(StatisticsModal,{title:t("费用明细"),subtitle:t(result.cost.basis),wide:true,onClose:()=>setModal(null),footer:h(React.Fragment,null,h('span',{className:'ws-foot-note'},t("价格版本 ")+stamp(result.cost.catalog?.version)),h('span',{className:'spacer'}),h('button',{className:'ui-btn',onClick:()=>setModal(null)},t("关闭")))},
+   h(CostDetails,{cost:result.cost,onEdit:rate=>{setPriceDraft(rate);setModal('prices');}})),
   modal==='data'&&h(StatisticsModal,{title:t("数据说明"),onClose:()=>setModal(null)},
    h('dl',{className:'ws-dl'},h('dt',null,t("输入")),h('dd',null,t("未缓存输入；缓存读取、写入单独列出")),h('dt',null,t("推理")),h('dd',null,t("输出的一部分，不重复计入")),h('dt',null,t("缺失字段")),h('dd',null,t("保留为未知，部分记录已标记"))),
    table([t("总量来源"),''],[[t("服务报告"),result?.totalOrigins.reported||0],[t("计算值"),result?.totalOrigins.calculated||0],[t("部分记录"),result?.totalOrigins.partial||0]].map(([k,v])=>h('tr',{key:k},h('td',null,k),h('td',{className:'r'},v+t(" 条")))).concat(h('tr',{key:'zone'},h('td',null,t("统计时区")),h('td',{className:'r'},zone==='local'?t("本机")+'（'+(result?.timeZone||'')+'）':result?.timeZone||zone)))),

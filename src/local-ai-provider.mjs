@@ -18,6 +18,7 @@ const validMessage=m=>{
 };
 const validation=Symbol('connection test');
 const tri=v=>typeof v==='boolean'?v:null;
+const sameProgram=(a,b)=>a.path===b.path&&a.version===b.version&&a.clientProof?.sha256===b.clientProof?.sha256;
 
 // Evidence belongs to this process. Never accept it from a settings draft, plugin or persisted profile.
 export class LocalAIProvider {
@@ -28,9 +29,9 @@ export class LocalAIProvider {
     const jobs=[...this.#turns].filter(t=>requestId==null||t.requestId===requestId);
     await Promise.all(jobs.map(t=>t.done));
   }
-  constructor({discover=discoverLocal,approvedProgram,checkPlan,verify=officialStatusCheck({approvedProgram,checkPlan}),verifyPlan,verifyFile,dataRoot,audit,spawnImpl}={}){
+  constructor({discover=discoverLocal,approvedProgram,checkPlan,verify=officialStatusCheck({approvedProgram,checkPlan}),verifyPlan,verifyFile,lockFile,dataRoot,audit,spawnImpl}={}){
     this.sessions=new LocalSessions(dataRoot);
-    Object.assign(this,{discover,verify,verifyPlan,verifyFile,dataRoot,audit,spawnImpl});
+    Object.assign(this,{discover,verify,verifyPlan,verifyFile,lockFile,dataRoot,audit,spawnImpl});
   }
   key(p){return JSON.stringify([p.id,p.kind,p.executable||'',p.kind==='antigravity'?p.model:null]);}
   forget(p){
@@ -68,6 +69,8 @@ export class LocalAIProvider {
   async #read(profile,inspection){
     const file=await this.discover(profile);
     if(inspection)inspection.file={...file};
+    if(profile.kind==='antigravity'&&file.issue)
+      return {file,evidence:{kind:profile.kind,issue:file.issue,expiresAt:Date.now()+60000}};
     const candidate=file.installed&&file.version&&file.path&&this.verify?
       await this.verify({kind:profile.kind,model:profile.model,file:{...file}}):null;
     const evidence=candidate?.version===file.version&&candidate?.kind===profile.kind?structuredClone(candidate):null;
@@ -132,8 +135,7 @@ export class LocalAIProvider {
     await this.inspect(profile);
     const fresh=this.require(profile);
     if(group&&(!checked.groupInteraction||!fresh.groupInteraction))throw localFailure('LOCAL_AI_SCOPE','此连接未开放群聊');
-    if(fresh.accountRef!==checked.accountRef||fresh.version!==checked.version||
-       this.#checks.get(this.key(profile)).file.path!==before.path){
+    if(fresh.accountRef!==checked.accountRef||!sameProgram(this.#checks.get(this.key(profile)).file,before)){
       this.forget(profile);
       throw localFailure('LOCAL_AI_CHANGED','官方账号或客户端版本已变化，请重新核实订阅连接');
     }
@@ -174,7 +176,7 @@ export class LocalAIProvider {
       const check=eligibility(profile,final?.evidence);
       if(!check.subscriptionEligible)throw localFailure(check.code,check.message);
       if(group&&final.evidence.groupInteraction!==true)throw localFailure('LOCAL_AI_SCOPE','此连接未开放群聊');
-      if(final.file.path!==file.path||final.file.version!==fresh.version||
+      if(!sameProgram(final.file,file)||
         final.evidence.accountRef!==fresh.accountRef||resume&&final.evidence.sessionResume===false)
         throw localFailure('LOCAL_AI_CHANGED','官方账号或客户端版本已变化，请重新核实订阅连接');
       if(!this.sessions.isReserved(meta.requestId,sid))throw localFailure('LOCAL_AI_SESSION','本次对话已失效，未提交消息');
@@ -189,7 +191,7 @@ export class LocalAIProvider {
       try{
         await submission.prepare();
         if(file.officialPin&&!await this.verifyFile?.(file,profile.kind))throw localFailure('LOCAL_AI_CHANGED','官方客户端版本已变化，请重新检查');
-        runtime=await runIsolated({profile,options,file,prompt,resume,sessionId,submit,verifyPlan:this.verifyPlan,spawnImpl:this.spawnImpl},adapter);
+        runtime=await runIsolated({profile,options,file,prompt,resume,sessionId,submit,verifyPlan:this.verifyPlan,lockFile:this.lockFile,spawnImpl:this.spawnImpl},adapter);
         result=yield* adapter.exchange(runtime.session);
         options.signal.throwIfAborted();
         if(!result||!submission.attempted||!this.sessions.isReserved(meta.requestId,result.sessionId))throw protocolError();

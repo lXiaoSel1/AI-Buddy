@@ -119,6 +119,7 @@ function App(){
  useEffect(()=>{applyAppearance(settings?.preferences,character);},[settings?.preferences.theme,settings?.preferences.themeMode,character]);
  const [apiTab,setApiTab]=useState('model');
  const [attributionSource,setAttributionSource]=useState(null);
+ useEffect(()=>{if(page!=='tokens')setAttributionSource(null);},[page]);
  const manage=type=>{setApiTab(type);setPage('api');};
  useEffect(()=>{window.whale.game('view',{}).then(v=>{if(v?.current)setCharacter(v.current);}).catch(()=>{});window.whale.status().then(setData);window.whale.chatStatus().then(setChat);window.whale.settings().then(setSettings).catch(e=>setSettingsError(e.message));const navigate=p=>{const next=normalizeDashboardPage(p);if(next==='voice')setVoiceTab(null);setPage(next);};const a=window.whale.onUpdate(setData),b=window.whale.onPage(navigate),c=window.whale.onSettings(setSettings);const hashChanged=()=>navigate(location.hash.slice(1));window.addEventListener('hashchange',hashChanged);return()=>{a();b();c();window.removeEventListener('hashchange',hashChanged);};},[]);
  useEffect(()=>{const open=event=>{setCloudIntent(event.detail);setPage('cloud-voice');setChosen(null);};window.addEventListener('buddy:cloud-voice',open);return()=>window.removeEventListener('buddy:cloud-voice',open);},[]);
@@ -183,7 +184,7 @@ function App(){
  else if(page==='settings')content=settings?h(GeneralSettings,{view:settings,onSaved:setSettings,onPage:setPage,onManage:manage,onPlugins:()=>toCommunity({tab:'installed'}),onVoicePage:toVoice}):h('p',{className:'settings-error',role:'alert'},settingsError||t("正在读取设置…"));
  else if(page==='cloud-voice')content=h(BuiltinCloudPage,{snapshot:voice.snapshot,session:voice.session.current,characterId:character,intent:cloudIntent,onGetVoicePlugin:()=>toCommunity({tab:'community',category:'voice'})});
  else if(page==='voice')content=h(VoicePluginPage,{snapshot:voice.snapshot,session:voice.session.current,selectedPackageId:voiceTab??voice.snapshot?.state?.selectedPackageId,onSelectPackage:setVoiceTab,onPlugins:packageName=>toCommunity({tab:'installed',packageName}),onChat:()=>setPage('galgame')});
- else if(page==='tokens')content=h(TokenSettings,{sourceId:attributionSource,timeZone:settings?.preferences.statisticsTimeZone});
+ else if(page==='tokens')content=h(TokenSettings,{...attributionSource,timeZone:settings?.preferences.statisticsTimeZone});
  else if(page==='api')content=h(ApiSettings,{view:settings,tab:apiTab,onTab:setApiTab});
   else if(page==='agent-tasks')content=settings?.safeMode?h(SafeModePage,{settings,onPage:setPage,time}):h(WorkTasks,{face:head,onStatus:reportStatus,onCommunity:toCommunity,renderEmbedded:()=>embedArea('work')});
  else if(['r95-shop','r95-inventory','r95-social'].includes(page))content=settings?.safeMode?h(SafeModePage,{settings,onPage:setPage,time}):h(R95CorePage,{page:page.slice(4),language:settings?.preferences.language,onPage:setPage,onStatus:reportStatus,timeZone:settings?.preferences.statisticsTimeZone||settings?.preferences.displayTimeZone,modelAvailable:settings?.modelConnections?.enabled});

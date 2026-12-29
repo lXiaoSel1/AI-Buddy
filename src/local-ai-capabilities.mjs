@@ -47,6 +47,14 @@ export function subscriptionDraft(draft,previous,id,name,model){
 }
 export const expiredMessage='订阅核验已过期，请重新检查连接';
 export const freshUntil=(expiresAt,now=Date.now())=>Number.isSafeInteger(expiresAt)&&expiresAt>now&&expiresAt<=8.64e15;
+const googleIssues=new Map([
+  ['LOCAL_AI_SIGNATURE','无法确认 Google 官方签名，未启动客户端。请检查 agy.exe 的来源。'],
+  ['LOCAL_AI_INCOMPATIBLE','当前 Antigravity CLI 未通过协议或权限检查，请更新官方客户端后重新检查。'],
+  ['LOCAL_AI_CHANGED','官方客户端已更新，请重新检查连接。'],
+  ['LOCAL_AI_CREDITS','无法确认 AI Credits 已关闭，已阻止发送。请在官方客户端核对超额使用设置。'],
+  ['LOCAL_AI_QUOTA_UNKNOWN','无法核实当前模型的订阅额度，已阻止发送。'],
+  ['LOCAL_AI_PLAN','无法核实 Google AI Ultra 套餐或模型权限，已阻止发送。']
+]);
 export function eligibility(profile,evidence){
   const no=(code,message)=>({subscriptionEligible:false,code,message});
   if(!evidence)return no('LOCAL_AI_UNVERIFIED','尚未核实官方登录、权限隔离和仅订阅计费，无法发送');
@@ -56,6 +64,9 @@ export function eligibility(profile,evidence){
   if(evidence.loggedIn===false)return no('LOCAL_AI_SIGN_IN','请先在官方客户端登录订阅账号');
   if(evidence.clientOnly===true)return no('LOCAL_AI_OFFICIAL_ONLY','请在官方 Claude Code 客户端内直接对话，AI 酱不代转个人订阅请求');
   if(evidence.extraCredits===true)return no('LOCAL_AI_CREDITS','请在官方客户端关闭订阅外的额外点数');
+  if(profile.kind==='antigravity'&&evidence.issue)
+    return no(googleIssues.has(evidence.issue)?evidence.issue:'LOCAL_AI_UNVERIFIED',
+      googleIssues.get(evidence.issue)??'无法完成本机订阅核验，请重新检查');
   if(evidence.route&&evidence.route!=='personal-subscription')return no('LOCAL_AI_BILLING','当前计费方式不符合个人订阅要求');
   if(evidence.quotaModel!=null&&evidence.quotaModel!==profile.model)return no('LOCAL_AI_MODEL','模型已切换，请重新检查该模型的套餐额度');
   if(evidence.quotaAvailable===false)return no('LOCAL_AI_QUOTA','套餐额度已用尽，请等待恢复');

@@ -8,13 +8,23 @@ import {promisify} from 'node:util';
 import {isolatedEnvironment} from './local-ai-process.mjs';
 import {eligibility,freshUntil,modelCatalog} from './local-ai-capabilities.mjs';
 
-export async function matches(path,stamp){
+export async function fileDigest(path,marker){
   const stat=await lstat(path);
   if(!stat.isFile()||stat.isSymbolicLink()||stat.size<=0||stat.size>1024**3||
-     await realpath(path)!==resolve(path))return false;
+     await realpath(path)!==resolve(path))return null;
   const hash=createHash('sha256');
-  for await(const chunk of createReadStream(path))hash.update(chunk);
-  return hash.digest('hex')===stamp;
+  let tail=Buffer.alloc(0),found=!marker;
+  for await(const chunk of createReadStream(path,{highWaterMark:1024*1024})){
+    hash.update(chunk);
+    if(!found){
+      found=chunk.includes(marker)||Buffer.concat([tail,chunk.subarray(0,marker.length)]).includes(marker);
+      tail=chunk.subarray(-marker.length);
+    }
+  }
+  return found?hash.digest('hex'):null;
+}
+export async function matches(path,stamp){
+  return typeof stamp==='string'&&await fileDigest(path)===stamp;
 }
 
 function loginEnd(input){

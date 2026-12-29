@@ -11,8 +11,11 @@ export async function argumentsFor({cwd}){
     'commandExecutionPolicy: off','---','Reply only in text. Do not use tools.'
   ].join('\n'),{flag:'wx'});
   // Never inherit a permissive working directory. Version/permission verification is a separate gate.
+  return policyArguments();
+}
+export function policyArguments(){
   const settings={useG1Credits:false,allowNonWorkspaceAccess:false,permissions:{deny:[
-    'read_file(*)','write_file(*)','read_url(*)','execute_url(*)','command(*)','mcp(*)'
+    'read_file(*)','write_file(*)','read_url(*)','execute_url(*)','download_url(*)','command(*)','mcp(*)'
   ]}};
   return ['--settings',JSON.stringify(settings),'acp','--process-per-session','--agent','ai-buddy-chat','--sandbox','--include-default-customizations=false'];
 }
@@ -90,9 +93,10 @@ async function* rpc(session,method,params,onConfig){
 async function* openSession(session){
   const {cwd,resume,sessionId}=session;
   session.sequence=0;
-  const init=yield* rpc(session,'initialize',{protocolVersion:1,clientInfo:{name:'ai-buddy',version:'2.1.3'},clientCapabilities:{}});
+  const init=yield* rpc(session,'initialize',{protocolVersion:1,clientInfo:{name:'ai-buddy',version:'2.1.4'},clientCapabilities:{}});
   if(init.protocolVersion!==1)throw protocolError();
-  if(session.file?.officialPin&&init.agentInfo?.version!==session.file.version)throw protocolError();
+  const version=init.agentInfo?.version;
+  if(session.file?.officialPin&&(typeof version!=='string'||version.replace(/^v/i,'')!==session.file.version))throw protocolError();
   const flags=init.agentCapabilities;
   const restore=flags?.sessionCapabilities?.resume?'session/resume':flags?.loadSession?'session/load':null;
   if(resume&&!restore)throw protocolError();
@@ -150,7 +154,7 @@ export async function selectModel(session,result,model){
 export async function* exchange(session){
   const {profile,prompt,submit}=session;
   const result=yield* openSession(session),sid=session.activeId;
-  if(session.file?.officialPin&&!session.verifyPlan?.(result,profile.model))throw protocolError();
+  if(session.file?.officialPin&&await session.verifyPlan?.(result,profile.model,session)!==true)throw protocolError();
   await selectModel(session,result,profile.model);
   if(profile.reasoningEffort!=null){
     const {thought}=session.pinned;

@@ -15,8 +15,8 @@ export function createChatPreferences({provider,read,write,apply,serialize=run=>
   restore(){return enable(read().chatEnabled===true,{allowUnavailable:true});},
   save(patch,{allowUnavailable=false}={}){return serialize(async()=>{
    const previous=read(),next={...previous,...patch},wasEnabled=provider.enabled;
-   // Validate before publishing a manual enable. This decrypts locally only.
-   if(next.chatEnabled&&!allowUnavailable)provider.materialize(provider.selected());
+   // Apply the same local checks before and after publishing a manual enable.
+   if(next.chatEnabled&&!allowUnavailable)provider.validateChatEnable();
    // A failed write leaves the entire prior preferences/runtime intact.
    await write(next);
    apply(next);
